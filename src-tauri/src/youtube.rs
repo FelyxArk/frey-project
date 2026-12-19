@@ -163,6 +163,9 @@ pub fn quality_args(quality: &str) -> Vec<&'static str> {
 /// Transmissoes ao vivo precisam dela: nesse caso o download tenta de novo sem o atalho.
 const SKIP_HLS: &str = "youtube:skip=hls";
 const RETRY_WITH_HLS: &str = "retry-with-hls";
+/// Quando o YouTube pede "confirme que voce nao e um robo", o player de video incorporado costuma
+/// liberar o mesmo video sem conta (ate 1080p, por HLS). Tentado antes de recorrer ao login.
+const EMBEDDED: &str = "youtube:player_client=default,web_embedded";
 
 fn needs_hls(stderr: &str) -> bool {
     let lower = stderr.to_lowercase();
@@ -186,10 +189,11 @@ pub fn clock(seconds: f64) -> String {
 
 #[cfg(test)]
 fn build_args(url: &str, dest: &Path, quality: &str, skip_hls: bool, login: Option<&Login>) -> Vec<String> {
-    build_args_with(url, dest, quality, skip_hls, login, &Extra::default())
+    build_args_with(url, dest, quality, skip_hls, false, login, &Extra::default())
 }
 
-fn build_args_with(url: &str, dest: &Path, quality: &str, skip_hls: bool, login: Option<&Login>, extra: &Extra) -> Vec<String> {
+#[allow(clippy::too_many_arguments)]
+fn build_args_with(url: &str, dest: &Path, quality: &str, skip_hls: bool, embedded: bool, login: Option<&Login>, extra: &Extra) -> Vec<String> {
     let mut args: Vec<String> = vec!["-P".into(), dest.display().to_string()];
     let fixed = [
         "--ignore-config", "--no-playlist", "--no-overwrites", "--continue", "--newline", "--encoding", "utf-8",
@@ -205,7 +209,9 @@ fn build_args_with(url: &str, dest: &Path, quality: &str, skip_hls: bool, login:
     if quality.starts_with("audio") {
         args.push("--keep-video".to_string());
     }
-    if skip_hls {
+    if embedded {
+        args.extend(["--extractor-args".to_string(), EMBEDDED.to_string()]);
+    } else if skip_hls {
         args.extend(["--extractor-args".to_string(), SKIP_HLS.to_string()]);
     }
     if let Some(langs) = &extra.subs {
@@ -341,12 +347,19 @@ fn run_with(
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(Progress),
 ) -> Result<Outcome, Error> {
-    let first = run_once(tool, url, dest, quality, extra, None, cancel, on_progress);
+    let first = run_once(tool, url, dest, quality, extra, false, None, cancel, on_progress);
     let Some((off, refused)) = login_site(url) else { return first };
     if !matches!(&first, Err(Error::Message(m)) if m == LOGIN_ASKED) {
         return first;
     }
-    with_logins(logins, off, refused, |login| run_once(tool, url, dest, quality, extra, Some(login), cancel, on_progress), on_login)
+    if is_youtube(url) {
+        match run_once(tool, url, dest, quality, extra, true, None, cancel, on_progress) {
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            Err(_) => {}
+            ok => return ok,
+        }
+    }
+    with_logins(logins, off, refused, |login| run_once(tool, url, dest, quality, extra, false, Some(login), cancel, on_progress), on_login)
 }
 
 /// Tenta cada login ate um funcionar. Login que nao pode ser lido (navegador protegido, arquivo que sumiu)
@@ -382,9 +395,9 @@ fn with_logins<T>(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_once(tool: &Path, url: &str, dest: &Path, quality: &str, extra: &Extra, login: Option<&Login>, cancel: &AtomicBool, on_progress: &mut dyn FnMut(Progress)) -> Result<Outcome, Error> {
-    match attempt(tool, url, dest, quality, extra, is_youtube(url), login, cancel, on_progress) {
-        Err(Error::Message(message)) if message == RETRY_WITH_HLS => attempt(tool, url, dest, quality, extra, false, login, cancel, on_progress),
+fn run_once(tool: &Path, url: &str, dest: &Path, quality: &str, extra: &Extra, embedded: bool, login: Option<&Login>, cancel: &AtomicBool, on_progress: &mut dyn FnMut(Progress)) -> Result<Outcome, Error> {
+    match attempt(tool, url, dest, quality, extra, is_youtube(url) && !embedded, embedded, login, cancel, on_progress) {
+        Err(Error::Message(message)) if message == RETRY_WITH_HLS && !embedded => attempt(tool, url, dest, quality, extra, false, false, login, cancel, on_progress),
         other => other,
     }
 }
@@ -478,13 +491,16 @@ pub fn parse_meta(json: &serde_json::Value) -> Meta {
     Meta { title: text(json, "title"), uploader, duration: json.get("duration").and_then(|d| d.as_f64()), thumbnail: best_thumb(json), height, chapters, entries, has_subs }
 }
 
-fn probe_once(tool: &Path, url: &str, login: Option<&Login>) -> Result<Meta, Error> {
+fn probe_once(tool: &Path, url: &str, embedded: bool, login: Option<&Login>) -> Result<Meta, Error> {
     let mut command = Command::new(tool);
     crate::platform::quiet(&mut command);
     command.args(["--ignore-config", "-J", "--flat-playlist", "--no-warnings", "--encoding", "utf-8", "--socket-timeout", "20"]);
     // Link de video dentro de playlist mostra so o video, como o download faz.
     if url.contains("watch?") || url.contains("youtu.be/") || url.contains("/shorts/") {
         command.arg("--no-playlist");
+    }
+    if embedded {
+        command.args(["--extractor-args", EMBEDDED]);
     }
     if let Some(login) = login {
         command.args(login.args());
@@ -504,26 +520,31 @@ pub fn probe(url: &str, logins: &[Login]) -> Result<(Meta, Option<Login>), Error
 }
 
 fn probe_with(tool: &Path, url: &str, logins: &[Login]) -> Result<(Meta, Option<Login>), Error> {
-    let first = probe_once(tool, url, None);
+    let first = probe_once(tool, url, false, None);
     let Some((off, refused)) = login_site(url) else { return first.map(|m| (m, None)) };
     match first {
         Err(Error::Message(m)) if m == LOGIN_ASKED => {}
         other => return other.map(|m| (m, None)),
     }
+    if is_youtube(url) {
+        if let Ok(meta) = probe_once(tool, url, true, None) {
+            return Ok((meta, None));
+        }
+    }
     let mut used = None;
-    let meta = with_logins(logins, off, refused, |login| probe_once(tool, url, Some(login)), &mut |login| used = Some(login.clone()))?;
+    let meta = with_logins(logins, off, refused, |login| probe_once(tool, url, false, Some(login)), &mut |login| used = Some(login.clone()))?;
     Ok((meta, used))
 }
 
 #[allow(clippy::too_many_arguments)]
-fn attempt(tool: &Path, url: &str, dest: &Path, quality: &str, extra: &Extra, skip_hls: bool, login: Option<&Login>, cancel: &AtomicBool, on_progress: &mut dyn FnMut(Progress)) -> Result<Outcome, Error> {
+fn attempt(tool: &Path, url: &str, dest: &Path, quality: &str, extra: &Extra, skip_hls: bool, embedded: bool, login: Option<&Login>, cancel: &AtomicBool, on_progress: &mut dyn FnMut(Progress)) -> Result<Outcome, Error> {
     std::fs::create_dir_all(dest)?;
     let before = existing_files(dest);
     let mut command = Command::new(tool);
     crate::platform::quiet(&mut command);
     crate::platform::own_group(&mut command);
     let mut child = command
-        .args(build_args_with(url, dest, quality, skip_hls, login, extra))
+        .args(build_args_with(url, dest, quality, skip_hls, embedded, login, extra))
         .env("PYTHONUTF8", "1")
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -710,9 +731,48 @@ mod tests {
         let outcome = run(&tool, URL, &dir.join("s"), "1080", Some(&firefox), &AtomicBool::new(false), &mut |_| {}).unwrap();
         assert_eq!(outcome.downloaded, 1);
         let calls = std::fs::read_to_string(&log).unwrap();
-        assert_eq!(calls.lines().count(), 2, "primeiro sem a conta, depois com ela");
+        assert_eq!(calls.lines().count(), 3, "sem a conta, pelo player incorporado, depois com a conta");
         assert!(!calls.lines().next().unwrap().contains("cookies"));
-        assert!(calls.lines().nth(1).unwrap().contains("--cookies-from-browser firefox"));
+        assert!(calls.lines().nth(1).unwrap().contains(EMBEDDED) && !calls.lines().nth(1).unwrap().contains("cookies"));
+        assert!(calls.lines().nth(2).unwrap().contains("--cookies-from-browser firefox"));
+        assert!(!calls.lines().nth(2).unwrap().contains(EMBEDDED));
+    }
+
+    /// Rede real: FREY_TEST_YT_ROBO = link que o YouTube recusa como "robo" sem conta.
+    #[test]
+    #[ignore]
+    fn robo_real_baixa_sem_conta() {
+        let url = std::env::var("FREY_TEST_YT_ROBO").expect("FREY_TEST_YT_ROBO");
+        let (meta, used) = probe(&url, &[]).unwrap();
+        assert!(!meta.title.is_empty() && used.is_none());
+        let dir = temp_dir("robo-real");
+        let outcome = download_with(&url, &dir, "1080", &Extra::default(), &[], &mut |_| {}, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(outcome.downloaded, 1);
+        println!("baixou {:?} ({})", outcome, meta.title);
+    }
+
+    #[test]
+    fn robo_do_youtube_passa_pelo_player_incorporado_sem_conta() {
+        let dir = temp_dir("robo");
+        let log = dir.join("chamadas.txt");
+        // Recusa como "robo" a menos que venha o player incorporado; nunca precisa da conta.
+        let script = format!(
+            "echo %* >> \"{}\"\r\necho %* | findstr /c:\"web_embedded\" >nul || (echo ERROR: [youtube] a: Sign in to confirm you're not a bot 1>&2 & exit /b 1)\r\necho x> \"%~2\\Clipe.mp4\"\r\necho FREYDONE^|%~2\\Clipe.mp4",
+            log.display()
+        );
+        let tool = fake(&dir, &script);
+        let firefox = Login::Browser("firefox".into());
+        let outcome = run(&tool, URL, &dir.join("s"), "1080", Some(&firefox), &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(outcome.downloaded, 1);
+        let calls = std::fs::read_to_string(&log).unwrap();
+        assert_eq!(calls.lines().count(), 2);
+        assert!(!calls.contains("cookies"), "o player incorporado resolve sem a conta");
+        assert!(calls.lines().nth(1).unwrap().contains(EMBEDDED) && !calls.lines().nth(1).unwrap().contains("skip=hls"));
+        // A previa tambem passa sem login.
+        let probe_tool = fake(&dir, "echo %* | findstr /c:\"web_embedded\" >nul || (echo ERROR: [youtube] a: Sign in to confirm you're not a bot 1>&2 & exit /b 1)\r\necho {\"title\": \"Bandeira\", \"duration\": 30}");
+        let (meta, used) = probe_with(&probe_tool, URL, &[firefox]).unwrap();
+        assert_eq!(meta.title, "Bandeira");
+        assert!(used.is_none());
     }
 
     #[test]
@@ -937,10 +997,10 @@ mod tests {
     #[test]
     fn legenda_vira_argumentos() {
         let extra = Extra { subs: Some("pt.*,en.*".into()) };
-        let args = build_args_with(URL, Path::new("D:\\p"), "1080", true, None, &extra);
+        let args = build_args_with(URL, Path::new("D:\\p"), "1080", true, false, None, &extra);
         assert!(args.windows(2).any(|w| w == ["--sub-langs", "pt.*,en.*"]));
         assert!(args.iter().any(|a| a == "--write-auto-subs") && args.windows(2).any(|w| w == ["--convert-subs", "srt"]));
-        let plain = build_args_with(URL, Path::new("D:\\p"), "1080", true, None, &Extra::default());
+        let plain = build_args_with(URL, Path::new("D:\\p"), "1080", true, false, None, &Extra::default());
         assert!(!plain.iter().any(|a| a == "--write-subs" || a == "--download-sections"));
         assert_eq!(clock(59.6), "1:00");
         assert_eq!(clock(3725.0), "1:02:05");
