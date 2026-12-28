@@ -3,6 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod clipboard;
+mod clips;
 mod convert;
 mod drive;
 mod history;
@@ -64,6 +65,9 @@ struct Settings {
     /// Ultimos destinos usados, do mais novo para o mais antigo.
     #[serde(default)]
     historico: Vec<String>,
+    /// Onde os clipes prontos sao salvos; vazio usa a pasta de videos.
+    #[serde(default)]
+    clipes_destino: String,
 }
 
 /// Arquivo com o login feito pela janela do proprio Frey ("Entrar pelo Frey").
@@ -1751,14 +1755,19 @@ fn main() {
                 .build(),
         )
         .manage(Shared::default())
+        .manage(clips::Jobs::default())
         .invoke_handler(tauri::generate_handler![
             boot, preview, parse_links, pick_folder, start_job, cancel_job, open_project, hide_panel, resize_panel,
             convert_tools, only_files, is_folder, pick_files, pick_out_dir, start_convert, open_converted,
             get_models, save_models, restore_default_model, set_language, set_download_only, take_copied_links, set_detect_link, set_youtube_login, pick_cookies_file,
             recent_paths, forget_path, list_subfolders, cancel_item, probe_link, history_list, history_remove, history_clear_done,
-            open_path, reveal_path, open_login, login_state, forget_frey_login, thumb_data
+            open_path, reveal_path, open_login, login_state, forget_frey_login, thumb_data,
+            clips::clips_list, clips::clips_start, clips::clips_cancel, clips::clips_delete, clips::clips_open, clips::clips_data, clips::clips_camera,
+            clips::clips_choices, clips::clips_layouts, clips::clips_render, clips::clips_pick_dir, clips::clips_open_dir
         ])
+        // So o painel se esconde ao fechar e disputa o foco ao abrir; o editor de clipes e uma janela comum.
         .on_window_event(|window, event| match event {
+            _ if window.label() == clips::WINDOW => {}
             WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
                 let _ = window.hide();
@@ -1852,6 +1861,9 @@ fn main() {
         .build(tauri::generate_context!())
         .expect("erro ao iniciar o Frey Project")
         .run(|_app, _event| {
+            if let tauri::RunEvent::Exit = _event {
+                clips::tools::kill_all();
+            }
             // No Mac, abrir o app de novo pelo Finder ou pelo Launchpad nao inicia outra copia:
             // o sistema avisa a que ja esta rodando, e ela mostra o painel.
             #[cfg(target_os = "macos")]

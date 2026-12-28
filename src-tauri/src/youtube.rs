@@ -394,6 +394,34 @@ fn with_logins<T>(
     Err(Error::Message(if was_refused { refused } else { COOKIES_READ }.into()))
 }
 
+/// Le algo do video com a mesma regra de login do download: sem conta primeiro, e so depois as contas da lista.
+/// `read` recebe os argumentos de acesso do yt-dlp; os que funcionaram voltam junto, para os proximos pedidos.
+pub fn with_access<T>(
+    url: &str,
+    logins: &[Login],
+    on_login: &mut dyn FnMut(&Login),
+    read: &mut dyn FnMut(&[String]) -> Result<T, Error>,
+) -> Result<(T, Vec<String>), Error> {
+    let free = vec!["--extractor-args".to_string(), EMBEDDED.to_string()];
+    let first = read(&free);
+    let (Some((off, refused)), Err(Error::Message(message))) = (login_site(url), &first) else { return first.map(|v| (v, free)) };
+    if message != LOGIN_ASKED {
+        return first.map(|v| (v, free));
+    }
+    let mut used = Vec::new();
+    let value = with_logins(
+        logins,
+        off,
+        refused,
+        |login| {
+            used = login.args().to_vec();
+            read(&used)
+        },
+        on_login,
+    )?;
+    Ok((value, used))
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_once(tool: &Path, url: &str, dest: &Path, quality: &str, extra: &Extra, embedded: bool, login: Option<&Login>, cancel: &AtomicBool, on_progress: &mut dyn FnMut(Progress)) -> Result<Outcome, Error> {
     match attempt(tool, url, dest, quality, extra, is_youtube(url) && !embedded, embedded, login, cancel, on_progress) {

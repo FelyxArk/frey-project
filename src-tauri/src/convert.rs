@@ -84,21 +84,11 @@ pub fn build_args(ext: &str, copy: Copy, crf: u32, gpu: Option<&str>) -> Vec<Str
         _ => {}
     }
     let mut args = strs(&["-map", "0:v:0", "-map", "0:a?"]);
-    let crf_text = crf.to_string();
-    // VideoToolbox (Mac) mede qualidade de 1 a 100, ao contrario do CRF: 18 vira 64, 23 vira 54.
-    let apple_quality = (100u32.saturating_sub(crf * 2)).clamp(30, 90).to_string();
     match copy {
         Copy::All => args.extend(strs(&["-c", "copy"])),
         Copy::Video => args.extend(strs(&["-c:v", "copy", "-c:a", "aac", "-b:a", "192k"])),
         Copy::None => {
-            let encoder: Vec<&str> = match gpu {
-                Some("h264_nvenc") => vec!["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", &crf_text, "-b:v", "0"],
-                Some("h264_amf") => vec!["-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", &crf_text, "-qp_p", &crf_text],
-                Some("h264_qsv") => vec!["-c:v", "h264_qsv", "-global_quality", &crf_text],
-                Some("h264_videotoolbox") => vec!["-c:v", "h264_videotoolbox", "-q:v", &apple_quality],
-                _ => vec!["-c:v", "libx264", "-preset", "medium", "-crf", &crf_text],
-            };
-            args.extend(strs(&encoder));
+            args.extend(video_encoder(crf, gpu));
             args.extend(strs(&["-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k"]));
         }
     }
@@ -106,6 +96,21 @@ pub fn build_args(ext: &str, copy: Copy, crf: u32, gpu: Option<&str>) -> Vec<Str
         args.extend(strs(&["-movflags", "+faststart"]));
     }
     args
+}
+
+/// Encoder H.264 da GPU, ou da CPU quando nao ha uma que funcione.
+pub fn video_encoder(crf: u32, gpu: Option<&str>) -> Vec<String> {
+    let crf_text = crf.to_string();
+    // VideoToolbox (Mac) mede qualidade de 1 a 100, ao contrario do CRF: 18 vira 64, 23 vira 54.
+    let apple_quality = (100u32.saturating_sub(crf * 2)).clamp(30, 90).to_string();
+    let encoder: Vec<&str> = match gpu {
+        Some("h264_nvenc") => vec!["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "vbr", "-cq", &crf_text, "-b:v", "0"],
+        Some("h264_amf") => vec!["-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", &crf_text, "-qp_p", &crf_text],
+        Some("h264_qsv") => vec!["-c:v", "h264_qsv", "-global_quality", &crf_text],
+        Some("h264_videotoolbox") => vec!["-c:v", "h264_videotoolbox", "-q:v", &apple_quality],
+        _ => vec!["-c:v", "libx264", "-preset", "medium", "-crf", &crf_text],
+    };
+    encoder.into_iter().map(String::from).collect()
 }
 
 /// Ordem das tentativas: copiar tudo, copiar so o video e, por fim, reencodar.

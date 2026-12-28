@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <title>Frey Clipes</title>
+  <link rel="stylesheet" href="tokens.css">
+  <link rel="stylesheet" href="clips.css">
+</head>
+<body>
+  <header class="head">
+    <h1 id="title" dir="auto"></h1>
+    <p id="subtitle"></p>
+  </header>
+  <div class="timeline" id="timeline" dir="ltr"><canvas width="1200" height="116"></canvas></div>
+  <video id="video" playsinline hidden></video>
+
+  <main>
+    <div class="list" id="list"></div>
+
+    <section class="center">
+      <div class="stage-area"><div class="stage" id="stage" dir="ltr"><canvas id="picture" width="540" height="960"></canvas><div id="boxes"></div></div></div>
+      <div class="transport" dir="ltr">
+        <button id="play" class="btn" type="button" data-i18n="edPlay"></button>
+        <div>
+          <div class="trim" id="trim">
+            <div class="trim__range" id="range"></div>
+            <button class="trim__grip" id="gripStart" type="button" data-i18n-aria="edStartAria"></button>
+            <button class="trim__grip" id="gripEnd" type="button" data-i18n-aria="edEndAria"></button>
+            <div class="trim__needle" id="needle"></div>
+          </div>
+          <div class="trim__times"><span id="timeStart"></span><span id="timeLength"></span><span id="timeEnd"></span></div>
+        </div>
+      </div>
+    </section>
+
+    <aside>
+      <div class="tabs" role="tablist">
+        <button id="tabClip" type="button" role="tab" aria-selected="true" aria-controls="clipSide" data-i18n="edTabClip"></button>
+        <button id="tabPanels" type="button" role="tab" aria-selected="false" aria-controls="panelSide" data-i18n="edTabPanels"></button>
+      </div>
+
+      <div class="side" id="clipSide" role="tabpanel" aria-labelledby="tabClip">
+        <h2 id="clipName"></h2>
+        <div class="pair">
+          <button id="reject" class="btn" type="button" data-i18n="edReject"></button>
+          <button id="approve" class="btn btn--primary" type="button" data-i18n="edApprove"></button>
+        </div>
+        <div><h3 data-i18n="edWhy"></h3><ul id="why"></ul></div>
+        <div><h3 data-i18n="edSpeech"></h3><p class="speech" id="speech" dir="auto"></p></div>
+      </div>
+
+      <div class="side" id="panelSide" role="tabpanel" aria-labelledby="tabPanels" hidden>
+        <div><h3 data-i18n="edModels"></h3><div class="models" id="models"></div></div>
+        <div><h3 data-i18n="edPanels"></h3><div class="row" id="panelList"></div></div>
+        <div><h3 id="cropTitle"></h3><div class="source" id="source" dir="ltr"><canvas id="sourcePicture" width="736" height="414"></canvas><div id="crops"></div></div></div>
+        <div class="group">
+          <div class="segments" id="camera">
+            <button type="button" data-camera="fixed" data-i18n="camFixed"></button>
+            <button type="button" data-camera="person" data-i18n="camPerson"></button>
+            <button type="button" data-camera="game" data-i18n="camGame"></button>
+          </div>
+          <label class="slider"><span data-i18n="edZoom"></span><input id="zoom" type="range" min="0" max="100"><output id="zoomValue"></output></label>
+          <div class="numbers">
+            <label>X<input id="numX" type="number" step="10"></label>
+            <label>Y<input id="numY" type="number" step="10"></label>
+            <label><span data-i18n="edWidth"></span><input id="numW" type="number" step="10"></label>
+            <label><span data-i18n="edHeight"></span><input id="numH" type="number" step="10"></label>
+          </div>
+          <div class="row">
+            <button id="toFront" class="btn btn--small" type="button" data-i18n="edFront"></button>
+            <button id="removePanel" class="btn btn--small" type="button" data-i18n="edRemove"></button>
+          </div>
+        </div>
+        <div><h3 data-i18n="edBackground"></h3><div class="row">
+          <button id="blurBack" class="btn btn--small" type="button" data-i18n="edBlur"></button>
+          <button id="colorBack" class="btn btn--small" type="button" data-i18n="edColor"></button>
+          <input id="color" type="color" value="#101215" data-i18n-aria="edColor">
+        </div></div>
+        <div><h3 data-i18n="edApplyTitle"></h3><div class="row">
+          <button id="applyApproved" class="btn btn--small" type="button"></button>
+          <button id="applyAll" class="btn btn--small" type="button"></button>
+        </div></div>
+        <div class="row">
+          <button id="undo" class="btn btn--small" type="button" data-i18n="edUndo"></button>
+          <button id="saveModel" class="btn btn--small" type="button" aria-expanded="false" aria-controls="saveForm" data-i18n="edSaveModel"></button>
+        </div>
+        <form id="saveForm" class="row" hidden>
+          <input id="modelName" class="input" type="text" maxlength="30" autocomplete="off" spellcheck="false" data-i18n-placeholder="edModelName" data-i18n-aria="edModelName">
+          <button class="btn btn--small btn--primary" type="submit" data-i18n="edSave"></button>
+        </form>
+        <p class="note" id="sceneNote"></p>
+      </div>
+    </aside>
+  </main>
+
+  <footer>
+    <span id="message" role="status"></span>
+    <span class="dest"><span data-i18n="saveIn"></span><button id="dest" class="btn dest__path" type="button" dir="ltr"></button></span>
+    <button id="openDir" class="btn" type="button" data-i18n="openFolder"></button>
+    <button id="stop" class="btn" type="button" data-i18n="cancel" hidden></button>
+    <button id="generate" class="btn btn--primary" type="button"></button>
+  </footer>
+  <script src="strings.js"></script>
+  <script src="clips-strings.js"></script>
+  <script src="clips.js"></script>
+</body>
+</html>

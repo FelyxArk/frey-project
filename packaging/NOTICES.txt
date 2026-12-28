@@ -1,4 +1,4 @@
-Frey Project inclui os programas abaixo, sem alteracao, na pasta bin.
+Frey Project inclui os programas abaixo, sem alteracao, na pasta bin, e o modelo YuNet.
 Cada um pertence aos seus autores e segue a sua propria licenca.
 
 FFmpeg (ffmpeg.exe, ffprobe.exe) - compilacao "essentials" de gyan.dev
@@ -17,6 +17,31 @@ Deno (deno.exe)
 Microsoft Edge WebView2 Runtime - instalado apenas se faltar no Windows
   Licenca: termos da Microsoft
   https://developer.microsoft.com/microsoft-edge/webview2/
+
+YuNet (modelo que encontra rostos, dentro do executavel; so a altura de entrada declarada foi alterada)
+  Origem: https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet
+  Licenca:
+    MIT License
+
+    Copyright (c) 2020 Shiqi Yu <shiqi.yu@gmail.com>
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
 
 O proprio Frey Project esta sob a licenca MIT (licenses\Frey-Project-LICENSE.txt).
 As bibliotecas Rust dentro do executavel estao em licenses\Rust-Libraries.txt.

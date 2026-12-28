@@ -16,8 +16,9 @@
     rows: $("rows"), status: $("status"), go: $("go"), cancel: $("cancel"), open: $("open"), hide: $("hide"), actions: $("actions"),
     track: $("progressTrack"), bar: $("progressBar"), hotkey: $("hotkey"), convertTo: $("convertTo"),
     createFolders: $("createFolders"), createFoldersHint: $("createFoldersHint"), quick: $("quick"), queryRow: $("queryRow"), fieldModel: $("fieldModel"), destLabel: $("destLabel"),
-    tabProject: $("tabProject"), tabDownloads: $("tabDownloads"), tabConvert: $("tabConvert"), tabSettings: $("tabSettings"),
-    viewProject: $("viewProject"), viewDownloads: $("viewDownloads"), viewConvert: $("viewConvert"), viewSettings: $("viewSettings"),
+    tabProject: $("tabProject"), tabDownloads: $("tabDownloads"), tabClips: $("tabClips"), tabConvert: $("tabConvert"), tabSettings: $("tabSettings"),
+    viewProject: $("viewProject"), viewDownloads: $("viewDownloads"), viewClips: $("viewClips"), viewConvert: $("viewConvert"), viewSettings: $("viewSettings"),
+    clipsLink: $("clipsLink"), clipsNow: $("clipsNow"), clipsList: $("clipsList"),
     dlBadge: $("dlBadge"), dlSearch: $("dlSearch"), dlFilters: $("dlFilters"), dlList: $("dlList"), dlEmpty: $("dlEmpty"), clearDone: $("clearDone"),
     sFreyState: $("sFreyState"), sFreyYoutube: $("sFreyYoutube"), sFreyInstagram: $("sFreyInstagram"), sFreyForget: $("sFreyForget"),
     cFormat: $("cFormat"), cMode: $("cMode"), cQuality: $("cQuality"), cOut: $("cOut"), cGpu: $("cGpu"), cGpuLabel: $("cGpuLabel"), cAdd: $("cAdd"), cRows: $("cRows"),
@@ -26,7 +27,7 @@
     sName: $("sName"), sRoot: $("sRoot"), sFolderList: $("sFolderList"), sAddFolder: $("sAddFolder"), sTree: $("sTree"), sRestore: $("sRestore")
   };
   var s = {
-    live: new Map(), partOf: {}, history: [], dlFilter: "all", quick: false, runningKind: "", freySites: [],
+    lives: [], clipsFind: null, clipsSeq: 0, live: new Map(), partOf: {}, history: [], dlFilter: "all", quick: false, runningKind: "", freySites: [],
     lang: "pt", tab: "project", running: false, projectOpen: false, convertOpen: false, confirmNext: false, broken: false,
     rows: [], files: [], nextId: 1, folders: [], defaultFolder: "", dest: "", outDir: "", requestSeq: 0, settingsSeq: 0, toolsChecked: false, gpu: "detectingGpu",
     status: "", statusKind: "", subfolders: [], subSeq: 0, recent: [], recentOpen: false, root: "", downloadOnly: false, needsName: true, models: [], savedNames: [], modelIndex: 0, saveTimer: null, armed: null
@@ -87,6 +88,8 @@
     renderYoutubeLogin();
     renderRecent();
     renderDownloads();
+    renderClipsNow();
+    renderClips();
     renderFreyLogin();
     fit();
   }
@@ -258,6 +261,10 @@
       ui.go.textContent = t(s.running ? "working" : again ? "tryAgain" : "convertBtn");
       ui.open.disabled = !s.convertOpen;
       ui.go.disabled = s.running;
+    } else if (s.tab === "clips") {
+      ui.go.textContent = t(s.clipsFind ? "working" : "clipsFind");
+      ui.open.disabled = false;
+      ui.go.disabled = !!s.clipsFind;
     } else {
       var pending = pendingRows();
       var failed = s.rows.some(function (r) { return r.state === "fail" || r.state === "cancelled"; });
@@ -271,7 +278,8 @@
       ui.open.disabled = !s.projectOpen;
       ui.go.disabled = converting || (s.running && !pending.length) || (s.broken && !s.downloadOnly);
     }
-    ui.cancel.hidden = !s.running;
+    // Na aba Clipes a busca tem o proprio botao de parar, na linha dela.
+    ui.cancel.hidden = !s.running || s.tab === "clips";
     ui.cancel.textContent = t(s.runningKind === "download" ? "stopAll" : "cancel");
     ui.actions.hidden = s.tab === "settings" && !s.running;
     ui.go.hidden = s.tab === "downloads";
@@ -322,7 +330,7 @@
 
   function selectTab(tab) {
     s.tab = tab;
-    [["project", ui.tabProject, ui.viewProject], ["downloads", ui.tabDownloads, ui.viewDownloads], ["convert", ui.tabConvert, ui.viewConvert], ["settings", ui.tabSettings, ui.viewSettings]].forEach(function (x) {
+    [["project", ui.tabProject, ui.viewProject], ["downloads", ui.tabDownloads, ui.viewDownloads], ["clips", ui.tabClips, ui.viewClips], ["convert", ui.tabConvert, ui.viewConvert], ["settings", ui.tabSettings, ui.viewSettings]].forEach(function (x) {
       x[1].setAttribute("aria-selected", String(x[0] === tab));
       x[2].hidden = x[0] !== tab;
     });
@@ -331,6 +339,7 @@
     if (tab === "convert") checkTools();
     if (tab === "settings") refreshSettingsTree();
     if (tab === "downloads") renderDownloads();
+    if (tab === "clips") { loadClips(); ui.clipsLink.focus(); }
     if ((tab !== "settings" && s.status === "saved") || (tab !== "project" && s.status === "linkDetected")) setStatus("");
     fit();
   }
@@ -1248,6 +1257,96 @@
     renderDownloadsSoon();
   }
 
+  // ---- aba Clipes: procurar os melhores momentos de uma live; a revisao abre em outra janela
+
+  function loadClips() {
+    var seq = s.clipsSeq;
+    return invoke("clips_list").then(function (answer) {
+      s.lives = answer.lives;
+      // Um aviso que chegou enquanto a lista era lida vale mais que ela.
+      if (seq === s.clipsSeq) s.clipsFind = answer.find;
+      // Primeiro a linha do andamento: a altura do painel e medida no fim de renderClips.
+      renderClipsNow();
+      renderClips();
+      refreshControls();
+    }, function (error) { setStatus(error, "error"); });
+  }
+
+  function clipsRow(thumb, title, sub, extra) {
+    var li = el("li", "dl");
+    li.appendChild(makeThumb("youtube", thumb, "").box);
+    var main = el("div", "dl__main");
+    var name = el("div", "dl__title", title);
+    name.title = title;
+    main.appendChild(name);
+    main.appendChild(el("div", "dl__sub", sub));
+    if (extra) main.appendChild(extra);
+    li.appendChild(main);
+    li.appendChild(el("div", "dl__actions"));
+    return li;
+  }
+
+  function renderClipsNow() {
+    var p = s.clipsFind;
+    if (!p) { ui.clipsNow.replaceChildren(); return; }
+    var text = p.stage === "sound" ? t("clipsStageSound", Math.floor(p.percent || 0))
+      : p.stage === "moments" ? t("clipsStageMoments")
+      : p.stage === "sections" ? t("clipsStageSections", p.done, p.total) : t("connecting");
+    var bar = el("div", "dl__bar"), fill = el("i");
+    fill.style.width = (p.percent || 0) + "%";
+    bar.appendChild(fill);
+    var known = s.lives.filter(function (l) { return l.id === p.id; })[0];
+    var li = clipsRow(known ? known.thumb : "", p.title || p.id, text, bar);
+    li.lastChild.appendChild(dlButton("■", t("stopItem"), function () { invoke("clips_cancel", { job: "find" }); setStatus("cancelling"); }));
+    ui.clipsNow.replaceChildren(li);
+  }
+
+  function renderClips() {
+    ui.clipsList.replaceChildren.apply(ui.clipsList, s.lives.filter(function (l) { return !s.clipsFind || s.clipsFind.id !== l.id; }).map(function (l) {
+      var li = clipsRow(l.thumb, l.title, l.ready ? t("clipsSummary", l.clips, l.approved, formatSize(l.bytes)) : t("clipsPartial"));
+      var main = dlButton(t(l.ready ? "clipsReview" : "clipsContinue"), "", function () {
+        if (l.ready) invoke("clips_open", { id: l.id }).then(null, function (e) { setStatus(e, "error"); });
+        else findClips("https://www.youtube.com/watch?v=" + l.id);
+      });
+      main.classList.add("chipbtn--main");
+      main.disabled = !l.ready && !!s.clipsFind;
+      var remove = dlButton(t("clipsDelete"), "", function () {
+        confirmClick(remove, "freyForgetConfirm", function () {
+          invoke("clips_delete", { id: l.id }).then(function () { setStatus(""); }, function (e) { setStatus(e, "error"); }).then(loadClips);
+        });
+      });
+      remove.title = t("clipsDeleteHint");
+      li.lastChild.appendChild(main);
+      li.lastChild.appendChild(remove);
+      return li;
+    }));
+    fit();
+  }
+
+  function findClips(url) {
+    invoke("clips_start", { url: url }).then(function () { ui.clipsLink.value = ""; setStatus(""); loadClips(); }, function (error) { setStatus(error, "error"); });
+  }
+
+  function onClips(p) {
+    if (p.job !== "find") {
+      if (p.state !== "running" && s.tab === "clips") loadClips();
+      return;
+    }
+    s.clipsSeq++;
+    if (p.state === "running") {
+      var fresh = !s.clipsFind || s.clipsFind.stage !== p.stage;
+      s.clipsFind = p;
+      // A lista so muda quando a etapa muda: ali a live ganha capa e titulo.
+      if (fresh) loadClips(); else if (s.tab === "clips") renderClipsNow();
+      return;
+    }
+    s.clipsFind = null;
+    loadClips();
+    if (p.state === "done") setStatus(c("clipsFound", p.total));
+    else if (p.state === "cancelled") setStatus("clipsStopped", "warning");
+    else setStatus(p.message, "error");
+  }
+
   // ---- login pelo Frey (Configuracoes)
 
   function renderFreyLogin() {
@@ -1526,8 +1625,10 @@
 
   // Excluir e restaurar pedem um segundo clique, como no Frey.
   function disarm() {
-    if (s.armed) clearTimeout(s.armed.timer);
+    var armed = s.armed;
+    if (armed) clearTimeout(armed.timer);
     s.armed = null;
+    if (armed && ui.clipsList.contains(armed.button)) armed.button.textContent = t("clipsDelete");
     ui.sDelete.textContent = t("modelDelete");
     ui.sRestore.textContent = t("restoreDefault");
   }
@@ -1570,16 +1671,18 @@
       invoke("forget_frey_login").then(function (sites) { s.freySites = sites; renderFreyLogin(); ui.sFreyForget.textContent = t("freyForget"); });
     });
   });
+  ui.tabClips.addEventListener("click", function () { selectTab("clips"); });
   ui.tabConvert.addEventListener("click", function () { selectTab("convert"); });
   ui.tabSettings.addEventListener("click", function () { selectTab("settings"); });
   ui.go.addEventListener("click", function () {
     if (s.tab === "convert") { startConvert(); return; }
+    if (s.tab === "clips") { findClips(ui.clipsLink.value.trim()); return; }
     var confirm = s.confirmNext;
     s.confirmNext = false;
     startProject(confirm);
   });
   ui.cancel.addEventListener("click", function () { invoke("cancel_job"); setStatus("cancelling"); });
-  ui.open.addEventListener("click", function () { invoke(s.tab === "convert" ? "open_converted" : "open_project"); });
+  ui.open.addEventListener("click", function () { invoke(s.tab === "clips" ? "clips_open_dir" : s.tab === "convert" ? "open_converted" : "open_project"); });
   ui.hide.addEventListener("click", function () { invoke("hide_panel"); });
   ui.dest.addEventListener("click", function () {
     invoke("pick_folder", { current: s.dest }).then(function (path) {
@@ -1715,7 +1818,7 @@
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape" && s.recentOpen) { toggleRecent(false); ui.destMore.focus(); return; }
     if (e.key === "Escape") { invoke("hide_panel"); return; }
-    if (e.key === "Enter" && !ui.go.disabled && (e.target === ui.name || e.target === ui.links)) ui.go.click();
+    if (e.key === "Enter" && !ui.go.disabled && (e.target === ui.name || e.target === ui.links || e.target === ui.clipsLink)) ui.go.click();
   });
 
   // Soltar: na aba Projeto, pasta vira destino; na Converter, arquivos entram na lista.
@@ -1724,7 +1827,7 @@
   listen("tauri://drag-drop", function (e) {
     ui.shell.classList.remove("is-dropping");
     var paths = e.payload.paths || [];
-    if (!paths.length || s.tab === "settings" || s.tab === "downloads") return;
+    if (!paths.length || s.tab === "settings" || s.tab === "downloads" || s.tab === "clips") return;
     if (s.tab === "convert") { if (!s.running) addFiles(paths); return; }
     invoke("is_folder", { path: paths[0] }).then(function (folder) {
       if (folder) { setDest(paths[0]); clearConfirm(); }
@@ -1734,6 +1837,7 @@
 
   listen("job", function (e) { onJob(e.payload); });
   listen("history", function (e) { onHistory(e.payload); });
+  listen("clips", function (e) { onClips(e.payload); });
   listen("login-saved", function (e) { onLoginSaved(e.payload); });
   listen("convert", function (e) { onConvert(e.payload); });
   // Link recem-copiado fica pronto na lista; os ja concluidos saem. Nunca baixa sozinho.
@@ -1741,6 +1845,9 @@
     if (s.broken) return;
     invoke("take_copied_links").then(function (links) {
       if (!links.length) return;
+      // Quem esta na aba Clipes copiou o link para ela.
+      var video = links.filter(function (link) { return /(youtube\.com|youtu\.be)\//.test(link.url); })[0];
+      if (s.tab === "clips" && video) { ui.clipsLink.value = video.url; ui.clipsLink.focus(); return; }
       var known = links.every(function (link) { return s.rows.some(function (r) { return r.url === link.url && r.state !== "ok" && r.state !== "warning"; }); });
       if (known) return;
       s.rows.filter(function (r) { return r.state === "ok" || r.state === "warning"; }).forEach(function (r) { r.node.li.remove(); });
@@ -1756,6 +1863,7 @@
   listen("panel-shown", function () {
     refreshSubfolders();
     focusProject();
+    if (s.tab === "clips") { loadClips(); ui.clipsLink.focus(); }
     takeCopiedLinks();
     fit();
   });
@@ -1782,6 +1890,7 @@
     s.quick = localStorage.getItem("fp.quick") === "1";
     ui.quick.checked = s.quick;
     invoke("history_list").then(function (list) { s.history = list; renderDownloads(); });
+    loadClips();
     invoke("login_state").then(function (sites) { s.freySites = sites; renderFreyLogin(); });
     ui.sLanguage.value = s.lang;
     if (s.lang !== b.language) invoke("set_language", { language: s.lang });

@@ -14,12 +14,15 @@ pub fn code(key: &str, args: &[&str]) -> String {
 }
 
 /// Ordem de cada linha: pt, en, es, fr, ja, zh, zht, ru, ar.
-const NATIVE: [(&str, [&str; 9]); 11] = [
+const NATIVE: [(&str, [&str; 9]); 14] = [
     ("trayOpen", ["Abrir painel", "Open panel", "Abrir panel", "Ouvrir le panneau", "パネルを開く", "打开面板", "開啟面板", "Открыть панель", "فتح اللوحة"]),
     ("trayQuit", ["Sair", "Quit", "Salir", "Quitter", "終了", "退出", "結束", "Выйти", "خروج"]),
     ("dialogDest", ["Onde criar o projeto?", "Where should the project be created?", "¿Dónde crear el proyecto?", "Où créer le projet ?", "プロジェクトの作成先", "在哪里创建项目？", "要在哪裡建立專案？", "Где создать проект?", "أين يتم إنشاء المشروع؟"]),
     ("dialogFiles", ["Escolher vídeos", "Choose videos", "Elegir vídeos", "Choisir des vidéos", "動画を選択", "选择视频", "選擇影片", "Выбрать видео", "اختيار مقاطع الفيديو"]),
     ("dialogOut", ["Salvar conversões em", "Save conversions in", "Guardar conversiones en", "Enregistrer les conversions dans", "変換ファイルの保存先", "转换文件保存到", "轉換檔案儲存至", "Сохранять результаты в", "حفظ الملفات المحولة في"]),
+    ("dialogClips", ["Salvar os clipes em", "Save the clips in", "Guardar los clips en", "Enregistrer les clips dans", "クリップの保存先", "短片保存到", "短片儲存至", "Сохранять клипы в", "حفظ المقاطع في"]),
+    ("notifyClipsFound", ["{0} momentos prontos para revisar na aba Clipes.", "{0} moments ready to review in the Clips tab.", "{0} momentos listos para revisar en la pestaña Clips.", "{0} moments prêts à revoir dans l’onglet Clips.", "{0} 件の見どころを「クリップ」タブで確認できます。", "“短片”标签页中有 {0} 个精彩片段待查看。", "「短片」分頁中有 {0} 個精彩片段待查看。", "Моменты готовы к просмотру на вкладке «Клипы»: {0}.", "{0} من اللحظات جاهزة للمراجعة في تبويب المقاطع."]),
+    ("notifyClipsDone", ["{0} clipe(s) gerado(s).", "{0} clip(s) created.", "{0} clip(s) creado(s).", "{0} clip(s) créé(s).", "{0} 件のクリップを作成しました。", "已生成 {0} 个短片。", "已產生 {0} 個短片。", "Создано клипов: {0}.", "تم إنشاء {0} من المقاطع."]),
     ("filterMedia", ["Vídeos e áudios", "Videos and audio", "Vídeos y audios", "Vidéos et audio", "動画と音声", "视频和音频", "影片和音訊", "Видео и аудио", "الفيديو والصوت"]),
     ("filterAll", ["Todos os arquivos", "All files", "Todos los archivos", "Tous les fichiers", "すべてのファイル", "所有文件", "所有檔案", "Все файлы", "كل الملفات"]),
     ("notifyDownloaded", ["{0} link(s) baixado(s).", "{0} link(s) downloaded.", "{0} enlace(s) descargado(s).", "{0} lien(s) téléchargé(s).", "{0} 件のリンクをダウンロードしました。", "已下载 {0} 个链接。", "已下載 {0} 個連結。", "Загружено ссылок: {0}.", "تم تنزيل {0} من الروابط."]),

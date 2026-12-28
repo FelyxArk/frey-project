@@ -12,6 +12,7 @@
       <span class="tabs" role="tablist">
         <button id="tabProject" type="button" role="tab" aria-selected="true" data-i18n="tabProject"></button>
         <button id="tabDownloads" type="button" role="tab" aria-selected="false"><span data-i18n="tabDownloads"></span><span class="tab-badge" id="dlBadge" hidden></span></button>
+        <button id="tabClips" type="button" role="tab" aria-selected="false" data-i18n="tabClips"></button>
         <button id="tabConvert" type="button" role="tab" aria-selected="false" data-i18n="tabConvert"></button>
         <button id="tabSettings" type="button" role="tab" aria-selected="false" data-i18n="tabSettings"></button>
       </span>
@@ -92,6 +93,15 @@
       <div class="filters" id="dlFilters" role="tablist"></div>
       <ul class="dl-list" id="dlList"></ul>
       <p class="dl-empty" id="dlEmpty" data-i18n="dlEmpty"></p>
+    </div>
+
+    <div id="viewClips" role="tabpanel" aria-labelledby="tabClips" hidden>
+      <div class="paste paste--first">
+        <input id="clipsLink" type="text" spellcheck="false" autocomplete="off" data-i18n-placeholder="clipsPaste" data-i18n-aria="clipsPaste">
+      </div>
+      <p class="hint" data-i18n="clipsHint"></p>
+      <ul class="dl-list" id="clipsNow"></ul>
+      <ul class="dl-list" id="clipsList"></ul>
     </div>
 
     <div id="viewConvert" role="tabpanel" aria-labelledby="tabConvert" hidden>
@@ -222,6 +232,7 @@
     </footer>
   </div>
   <script src="strings.js"></script>
+  <script src="clips-strings.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

@@ -288,6 +288,9 @@ button { cursor: pointer; }
 .dl-empty { margin: 0; padding: 18px 12px 22px; text-align: center; color: var(--fk-muted); font-size: 12px; }
 .dl-empty[hidden] { display: none; }
 
+.dl__actions .chipbtn--main { border-color: var(--fk-gold); color: var(--fk-text); }
+.paste--first { border-top: 1px solid var(--fk-border); }
+
 /* Login pelo Frey, em Configuracoes. */
 .frey-login { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 2px 12px 8px; }
 .frey-login__title { font-weight: 600; font-size: 12px; }
@@ -299,7 +302,7 @@ button { cursor: pointer; }
 
 /* Rolagem: o painel para em 720 px (o limite da janela) e a aba aberta rola por inteiro, com uma rolagem so. */
 .shell { max-height: 720px; }
-#viewProject, #viewDownloads, #viewConvert, #viewSettings { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--fk-border) transparent; }
+#viewProject, #viewDownloads, #viewClips, #viewConvert, #viewSettings { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--fk-border) transparent; }
 .cards, .dl-list { max-height: none; overflow: visible; }
 /* A lista de recentes desce por cima do resto: com ela aberta, a aba nao corta o que passa da borda. */
 #viewProject.is-recent-open { overflow: visible; }
