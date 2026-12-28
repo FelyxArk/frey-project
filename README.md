@@ -1,6 +1,6 @@
 # Frey Project
 
-App de Windows que fica na bandeja e abre com um atalho (`Ctrl+Alt+P`): cria a estrutura de pastas do seu projeto de vídeo e baixa os materiais do Google Drive, YouTube, X, Instagram e TikTok para dentro dela. Tem também um conversor de vídeo e uma aba que acha os melhores momentos de uma live e gera clipes verticais.
+App de Windows que fica na bandeja e abre com um atalho (`Ctrl+Alt+P`): cria a estrutura de pastas do seu projeto de vídeo e baixa os materiais do Google Drive, YouTube, X, Instagram e TikTok para dentro dela. Tem também um conversor de vídeo e uma aba que acha os melhores momentos de uma live e gera clipes em 9:16 e 16:9.
 
 ## O que ele faz
 
@@ -18,7 +18,7 @@ App de Windows que fica na bandeja e abre com um atalho (`Ctrl+Alt+P`): cria a e
 - **Google Drive:** arquivos e pastas públicos, com subpastas e retomada de download. Documentos, planilhas e apresentações do Google saem como Word, Excel e PowerPoint.
 - **YouTube:** 1080p e 720p em H.264 MP4, 2K e 4K (VP9), 4K para edição (baixa até 4K e converte para H.264 MP4), melhor qualidade ou só áudio (M4A, MP3, WAV, FLAC ou Opus). Login opcional, por sua conta e risco (veja abaixo).
 - **X, Instagram e TikTok:** vídeos de posts públicos, sem usar a sua conta. No Instagram, a maioria dos posts só abre com login: para esses, ligue o login opcional (veja abaixo). Links de perfil não são aceitos.
-- **Clipes de live:** cole o link de uma live do YouTube que já terminou. O app usa o som, o chat gravado e a legenda para escolher até 12 momentos, e você aprova, ajusta o corte e o enquadramento, e gera os clipes em 9:16. Cada quadro (jogo, rosto, tela) pode ser movido, redimensionado e recortado, com câmera fixa ou que segue a pessoa ou o jogo. Não adiciona legenda nem efeito.
+- **Clipes de live:** cole o link de uma live do YouTube que já terminou. O app usa o som, o chat gravado e a legenda para escolher até 12 momentos, e você aprova, ajusta o corte e o enquadramento, e gera os clipes em 9:16, em 16:9 ou nos dois, cada formato com o próprio enquadramento. Cada quadro (jogo, rosto, tela) pode ser movido, redimensionado, recortado, trazido para a frente e ter hora para entrar e sair, com câmera fixa ou que segue a pessoa ou o jogo. Os painéis do editor são encaixáveis: arraste a aba de um para mudar de lugar. Não adiciona legenda nem efeito.
 - **Conversor:** MP4, MOV, MKV, WEBM, GIF, MP3, WAV, M4A, FLAC e Opus, com GPU quando disponível.
 - **Idiomas:** português, inglês, espanhol, francês, japonês, chinês simplificado, chinês tradicional, russo e árabe.
 

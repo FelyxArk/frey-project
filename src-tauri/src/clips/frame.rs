@@ -1,4 +1,4 @@
-//! Transforma um trecho 16:9 em 9:16.
+//! Enquadra um trecho 16:9 em 9:16 ou, com `wide`, em 16:9.
 //!
 //! `analyse` guarda o que existe em cada cena (pessoa, conteudo do jogo). `resolve` junta isso com um layout
 //! (quadros livres, ou o automatico) e devolve o caminho da camera. O editor e o ffmpeg usam o mesmo resultado.
@@ -16,6 +16,12 @@ const W: f64 = 1920.0;
 const H: f64 = 1080.0; // base de todas as contas
 pub const OUT_W: f64 = 1080.0;
 pub const OUT_H: f64 = 1920.0;
+
+/// Tamanho do clipe final.
+pub fn size(wide: bool) -> (f64, f64) {
+    if wide { (OUT_H, OUT_W) } else { (OUT_W, OUT_H) }
+}
+
 const GAME_H: f64 = 1060.0;
 const FACE_H: f64 = 860.0; // os dois paineis do layout dividido
 const FULL_CAMERA_FACE: f64 = 0.29; // altura do rosto / altura da tela
@@ -71,7 +77,7 @@ pub enum Role {
     Extra,
 }
 
-/// x, y, w, h em pixels de 1080x1920; sx, sy (centro) e sw (largura) do recorte em pixels de 1920x1080.
+/// x, y, w, h em pixels do clipe final (1080x1920 ou 1920x1080); sx, sy (centro) e sw (largura) do recorte em pixels de 1920x1080.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Panel {
     #[serde(default)]
@@ -84,6 +90,11 @@ pub struct Panel {
     pub sx: f64,
     pub sy: f64,
     pub sw: f64,
+    /// Entrada e saida, em segundos do trecho baixado. Sem valor: o tempo todo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -121,6 +132,20 @@ pub struct Placed {
     pub sh: f64,
     pub cx: CameraPath,
     pub cy: CameraPath,
+    #[serde(skip)]
+    pub from: Option<f64>,
+    #[serde(skip)]
+    pub to: Option<f64>,
+}
+
+impl Placed {
+    /// Aparece do comeco ao fim do pedaco [a, b]?
+    fn always(&self, a: f64, b: f64) -> bool {
+        self.from.is_none_or(|t| t <= a) && self.to.is_none_or(|t| t >= b)
+    }
+    fn appears(&self, a: f64, b: f64) -> bool {
+        self.from.is_none_or(|t| t < b) && self.to.is_none_or(|t| t > a)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -425,8 +450,13 @@ fn even(v: f64) -> f64 {
     py_round(v / 2.0) * 2.0
 }
 
-fn suggested(scene: &Scene) -> Layout {
-    let panel = |role, y: f64, h: f64, camera, sx, sy, sw| Panel { role, x: 0.0, y, w: OUT_W, h, camera, sx, sy, sw };
+fn suggested(scene: &Scene, wide: bool) -> Layout {
+    if wide {
+        // Na horizontal, o automatico e a imagem original inteira.
+        let whole = Panel { role: Role::Screen, x: 0.0, y: 0.0, w: OUT_H, h: OUT_W, camera: Camera::Fixed, sx: 960.0, sy: 540.0, sw: W, from: None, to: None };
+        return Layout { background: "blur".into(), panels: vec![whole] };
+    }
+    let panel = |role, y: f64, h: f64, camera, sx, sy, sw| Panel { role, x: 0.0, y, w: OUT_W, h, camera, sx, sy, sw, from: None, to: None };
     let panels = match (&scene.kind, &scene.person) {
         (Kind::Follow, _) => vec![panel(Role::Face, 0.0, OUT_H, Camera::Person, 960.0, 540.0, 607.5)],
         (Kind::Split, Some(p)) => vec![
@@ -439,19 +469,23 @@ fn suggested(scene: &Scene) -> Layout {
 }
 
 /// Confere um layout que veio do editor ou de arquivo: so numeros finitos, dentro do quadro.
-pub fn clean(layout: &Layout) -> Result<Layout, String> {
+pub fn clean(layout: &Layout, wide: bool) -> Result<Layout, String> {
+    let (out_w, out_h) = size(wide);
     const BAD: &str = "err.clipLayout";
     let mut panels = Vec::new();
     for p in layout.panels.iter().take(MAX_PANELS) {
-        if [p.x, p.y, p.w, p.h, p.sx, p.sy, p.sw].iter().any(|v| !v.is_finite()) {
+        if [p.x, p.y, p.w, p.h, p.sx, p.sy, p.sw, p.from.unwrap_or(0.0), p.to.unwrap_or(0.0)].iter().any(|v| !v.is_finite()) {
             return Err(BAD.into());
         }
-        let (w, h) = (even(clip(p.w, 80.0, OUT_W)), even(clip(p.h, 80.0, OUT_H)));
-        let (x, y) = (even(clip(p.x, 0.0, OUT_W - w)), even(clip(p.y, 0.0, OUT_H - h)));
+        if p.to.is_some_and(|to| to <= p.from.unwrap_or(0.0)) {
+            return Err(BAD.into());
+        }
+        let (w, h) = (even(clip(p.w, 80.0, out_w)), even(clip(p.h, 80.0, out_h)));
+        let (x, y) = (even(clip(p.x, 0.0, out_w - w)), even(clip(p.y, 0.0, out_h - h)));
         // O recorte tem sempre a proporcao do quadro: nada estica.
         let sw = clip(p.sw, 120.0, W.min(H * w / h));
         let sh = sw * h / w;
-        panels.push(Panel { role: p.role, x, y, w, h, camera: p.camera, sx: clip(p.sx, sw / 2.0, W - sw / 2.0), sy: clip(p.sy, sh / 2.0, H - sh / 2.0), sw });
+        panels.push(Panel { role: p.role, x, y, w, h, camera: p.camera, sx: clip(p.sx, sw / 2.0, W - sw / 2.0), sy: clip(p.sy, sh / 2.0, H - sh / 2.0), sw, from: p.from, to: p.to });
     }
     if panels.is_empty() {
         return Err(BAD.into());
@@ -515,14 +549,14 @@ fn join(before: &CameraPath, mut path: CameraPath, limit: f64) -> CameraPath {
 }
 
 /// Sem layout para o tipo de cena, usa o automatico.
-pub fn resolve(scenes: &[Scene], layouts: &Layouts) -> Result<Vec<Plan>, String> {
+pub fn resolve(scenes: &[Scene], layouts: &Layouts, wide: bool) -> Result<Vec<Plan>, String> {
     let mut plans: Vec<Plan> = Vec::new();
     for scene in scenes {
         let before = plans.last().filter(|p| p.kind == scene.kind);
         let layout = match (layouts.get(&scene.kind), before) {
-            (Some(chosen), _) => clean(chosen)?,
-            (None, Some(plan)) => clean(&plan.layout)?,
-            (None, None) => clean(&suggested(scene))?,
+            (Some(chosen), _) => clean(chosen, wide)?,
+            (None, Some(plan)) => clean(&plan.layout, wide)?,
+            (None, None) => clean(&suggested(scene, wide), wide)?,
         };
         let mut panels = Vec::new();
         for (i, p) in layout.panels.iter().enumerate() {
@@ -548,7 +582,7 @@ pub fn resolve(scenes: &[Scene], layouts: &Layouts) -> Result<Vec<Plan>, String>
                     y = join(&old.cy, y, sh * k);
                 }
             }
-            panels.push(Placed { x: p.x, y: p.y, w: p.w, h: p.h, sw, sh, cx: x, cy: y });
+            panels.push(Placed { x: p.x, y: p.y, w: p.w, h: p.h, sw, sh, cx: x, cy: y, from: p.from, to: p.to });
         }
         let face = scene.person.as_ref().map(|p| FacePlace { x: median(&p.x), y: median(&p.y), h: p.h });
         plans.push(Plan { from: scene.from, to: scene.to, kind: scene.kind, face, layout, panels });
@@ -568,11 +602,13 @@ fn expression(path: &CameraPath, shift: f64, scale: f64, limit: i64) -> String {
     format!("'min(max({e},0),{limit})'")
 }
 
-/// Grafo do ffmpeg para o pedaco [start, end] do trecho, em 1080x1920 vezes `r`.
-pub fn filter(plans: &[Plan], start: f64, end: f64, r: f64, fps: Option<u32>) -> String {
+/// Grafo do ffmpeg para o pedaco [start, end] do trecho, no tamanho final vezes `r`.
+pub fn filter(plans: &[Plan], start: f64, end: f64, r: f64, fps: Option<u32>, wide: bool) -> String {
+    let (out_w, out_h) = size(wide);
+    let small = if wide { "scale=480:270" } else { "scale=-2:480,crop=270:480" };
     let plans: Vec<&Plan> = plans.iter().filter(|p| p.to > start + 0.05 && p.from < end - 0.05).collect();
     let even = |v: f64| even(v) as i64;
-    let (lx, ly) = (even(OUT_W * r), even(OUT_H * r));
+    let (lx, ly) = (even(out_w * r), even(out_h * r));
     let last = plans.len().saturating_sub(1);
     let rate = fps.map(|f| format!("fps={f},")).unwrap_or_default();
     let names = |prefix: &str, n: usize| (0..n).map(|i| format!("[{prefix}{i}]")).collect::<String>();
@@ -582,23 +618,24 @@ pub fn filter(plans: &[Plan], start: f64, end: f64, r: f64, fps: Option<u32>) ->
         let b = if i < last { plan.to.min(end) } else { end };
         let shift = a - plan.from;
         // O que fica escondido nao e processado: nada abaixo de um quadro de tela cheia, nem fundo sob uma pilha completa.
-        let covering = plan.panels.iter().rposition(|p| p.w == OUT_W && p.h == OUT_H);
-        let panels = &plan.panels[covering.unwrap_or(0)..];
+        let shown: Vec<&Placed> = plan.panels.iter().filter(|p| p.appears(a, b)).collect();
+        let covering = shown.iter().rposition(|p| p.w == out_w && p.h == out_h && p.always(a, b));
+        let panels = &shown[covering.unwrap_or(0)..];
         let n = panels.len();
         let mut pile: Vec<usize> = (0..n).collect();
         pile.sort_by(|&a, &b| panels[a].y.total_cmp(&panels[b].y));
         let mut next = 0.0;
         let stacked = n > 1 && pile.iter().all(|&j| {
-            let fits = panels[j].w == OUT_W && panels[j].y == next;
+            let fits = panels[j].w == out_w && panels[j].y == next && panels[j].always(a, b);
             next += panels[j].h;
             fits
-        }) && next == OUT_H;
+        }) && next == out_h;
         let with_background = covering.is_none() && !stacked;
         let parts = n + with_background as usize;
         g.push(format!("[s{i}]trim={a:.4}:{b:.4},setpts=PTS-STARTPTS,split={parts}{}", names(&format!("e{i}_"), parts)));
         if with_background {
             g.push(match plan.layout.background.strip_prefix('#') {
-                None => format!("[e{i}_{n}]scale=-2:480,crop=270:480,gblur=sigma=14,eq=brightness=-0.12,scale={lx}:{ly},format=yuv444p[t{i}_0]"),
+                None => format!("[e{i}_{n}]{small},gblur=sigma=14,eq=brightness=-0.12,scale={lx}:{ly},format=yuv444p[t{i}_0]"),
                 Some(color) => format!("[e{i}_{n}]scale=16:16:flags=neighbor,scale={lx}:{ly}:flags=neighbor,drawbox=c=0x{color}:t=fill[t{i}_0]"),
             });
         }
@@ -626,7 +663,9 @@ pub fn filter(plans: &[Plan], start: f64, end: f64, r: f64, fps: Option<u32>) ->
                 g.push(format!("[q{i}_0]null[t{i}_1]"));
                 continue;
             }
-            g.push(format!("[t{i}_{j}][q{i}_{j}]overlay={}:{}:format=yuv444:shortest=1[t{i}_{}]", even(p.x * r), even(p.y * r), j + 1));
+            // Entra e sai na hora marcada; `t` conta a partir do comeco deste pedaco.
+            let when = if p.always(a, b) { String::new() } else { format!(":enable='gte(t,{:.4})*lt(t,{:.4})'", p.from.unwrap_or(a) - a, p.to.unwrap_or(b + 1.0) - a) };
+            g.push(format!("[t{i}_{j}][q{i}_{j}]overlay={}:{}:format=yuv444:shortest=1{when}[t{i}_{}]", even(p.x * r), even(p.y * r), j + 1));
         }
         if stacked {
             g.push(format!("{}vstack=inputs={n}[t{i}_{n}]", pile.iter().map(|j| format!("[q{i}_{j}]")).collect::<String>()));

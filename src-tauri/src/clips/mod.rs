@@ -79,6 +79,9 @@ pub struct Choice {
     vote: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     layouts: Option<Layouts>,
+    /// O enquadramento da versao 16:9, separado do 9:16.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    wide: Option<Layouts>,
 }
 
 type Choices = BTreeMap<u32, Choice>;
@@ -87,6 +90,8 @@ type Choices = BTreeMap<u32, Choice>;
 pub struct SavedLayout {
     name: String,
     layout: Layout,
+    #[serde(default)]
+    wide: bool,
 }
 
 /// Andamento de um trabalho, enviado ao painel e ao editor. `stage`: access, sound, moments, sections ou render.
@@ -511,6 +516,8 @@ pub struct Wanted {
     end: f64,
     #[serde(default)]
     layouts: Option<Layouts>,
+    #[serde(default)]
+    wide: bool,
 }
 
 fn clip_name(title: &str, start: f64) -> String {
@@ -524,14 +531,16 @@ fn clip_name(title: &str, start: f64) -> String {
 fn render(dir: &Path, live: &Live, wanted: &Wanted, out: &Path, gpu: Option<&str>, names: &Mutex<()>, cancel: &AtomicBool, on_part: &dyn Fn(f64)) -> Result<PathBuf, Error> {
     let clip = live.clips.iter().find(|c| c.id == wanted.id).ok_or_else(|| Error::Message("err.clipsGone".into()))?;
     let scenes = frame::load_scenes(&section(dir, clip.id, "json")).ok_or_else(|| Error::Message("err.clipsGone".into()))?;
-    let plans = frame::resolve(&scenes, wanted.layouts.as_ref().unwrap_or(&HashMap::new())).map_err(Error::Message)?;
+    let plans = frame::resolve(&scenes, wanted.layouts.as_ref().unwrap_or(&HashMap::new()), wanted.wide).map_err(Error::Message)?;
     let (start, end) = ((wanted.start - clip.base).max(0.0), (wanted.end - clip.base).min(clip.length));
     if !(end - start >= 1.0) {
         return Err(Error::Message("err.clipsGone".into()));
     }
-    let graph = format!("{};\n[0:a]atrim={start:.4}:{end:.4},asetpts=PTS-STARTPTS[a]", frame::filter(&plans, start, end, 1.0, None));
-    let script = dir.join(format!("render-{:02}.txt", clip.id));
-    let part = out.join(format!("frey-{}-{:02}.parte.mp4", live.id, clip.id));
+    let graph = format!("{};\n[0:a]atrim={start:.4}:{end:.4},asetpts=PTS-STARTPTS[a]", frame::filter(&plans, start, end, 1.0, None, wanted.wide));
+    // O mesmo clipe pode sair nas duas versoes ao mesmo tempo.
+    let shape = if wanted.wide { "-16x9" } else { "" };
+    let script = dir.join(format!("render-{:02}{shape}.txt", clip.id));
+    let part = out.join(format!("frey-{}-{:02}{shape}.parte.mp4", live.id, clip.id));
     std::fs::write(&script, graph).map_err(text)?;
     let mut result = Err(Error::Message("err.ffmpegFailed".into()));
     for encoder in gpu.map(Some).into_iter().chain([None]) {
@@ -559,7 +568,7 @@ fn render(dir: &Path, live: &Live, wanted: &Wanted, out: &Path, gpu: Option<&str
     }
     // Um de cada vez: dois clipes nunca escolhem o mesmo nome livre, e nada que ja existia e trocado.
     let _one = names.lock().unwrap();
-    let file = crate::convert::output_path(&out.join(format!("{}.mp4", clip_name(&live.title, wanted.start))), "mp4", None);
+    let file = crate::convert::output_path(&out.join(format!("{}{}.mp4", clip_name(&live.title, wanted.start), if wanted.wide { " (16x9)" } else { "" })), "mp4", None);
     std::fs::rename(&part, &file).map_err(text)?;
     Ok(file)
 }
@@ -708,7 +717,7 @@ pub fn clips_open(app: AppHandle, jobs: State<'_, Jobs>, id: String) -> Result<(
             .min_inner_size(980.0, 640.0)
             .center()
             .theme(Some(tauri::Theme::Dark))
-            .background_color(tauri::window::Color(23, 25, 29, 255))
+            .background_color(tauri::window::Color(14, 14, 14, 255))
             .build()
             .map_err(|e| e.to_string())?;
     }
@@ -723,6 +732,7 @@ pub struct ClipData {
     video: PathBuf,
     photo: PathBuf,
     plans: Vec<Plan>,
+    wide_plans: Vec<Plan>,
 }
 
 #[derive(Serialize)]
@@ -758,9 +768,10 @@ pub fn clips_data(app: AppHandle, jobs: State<'_, Jobs>, id: String) -> Result<L
     let mut clips = Vec::new();
     for clip in live.clips {
         let scenes = scenes_of(&jobs, &section(&dir, clip.id, "json"))?;
-        let layouts = choices.get(&clip.id).and_then(|c| c.layouts.as_ref()).unwrap_or(&none);
-        let plans = frame::resolve(&scenes, layouts).or_else(|_| frame::resolve(&scenes, &none))?;
-        clips.push(ClipData { video: section(&dir, clip.id, "mp4"), photo: section(&dir, clip.id, "jpg"), clip, plans });
+        let choice = choices.get(&clip.id);
+        let plans = |layouts: Option<&Layouts>, wide| frame::resolve(&scenes, layouts.unwrap_or(&none), wide).or_else(|_| frame::resolve(&scenes, &none, wide));
+        let (tall, wide_plans) = (plans(choice.and_then(|c| c.layouts.as_ref()), false)?, plans(choice.and_then(|c| c.wide.as_ref()), true)?);
+        clips.push(ClipData { video: section(&dir, clip.id, "mp4"), photo: section(&dir, clip.id, "jpg"), clip, plans: tall, wide_plans });
     }
     let saved = read_json(&root(&app).join("layouts.json")).unwrap_or_default();
     let render = jobs.render.running().filter(|p| p.id == id);
@@ -769,9 +780,9 @@ pub fn clips_data(app: AppHandle, jobs: State<'_, Jobs>, id: String) -> Result<L
 
 /// O mesmo calculo que gera o clipe final, para o editor desenhar igual.
 #[tauri::command(async)]
-pub fn clips_camera(app: AppHandle, jobs: State<'_, Jobs>, id: String, clip: u32, layouts: Option<Layouts>) -> Result<Vec<Plan>, String> {
+pub fn clips_camera(app: AppHandle, jobs: State<'_, Jobs>, id: String, clip: u32, layouts: Option<Layouts>, wide: bool) -> Result<Vec<Plan>, String> {
     let scenes = scenes_of(&jobs, &section(&live_dir(&app, &id)?, clip, "json"))?;
-    frame::resolve(&scenes, &layouts.unwrap_or_default())
+    frame::resolve(&scenes, &layouts.unwrap_or_default(), wide)
 }
 
 #[tauri::command(async)]
@@ -784,7 +795,7 @@ pub fn clips_choices(app: AppHandle, jobs: State<'_, Jobs>, id: String, choices:
 /// Modelos salvos valem para todas as lives.
 #[tauri::command(async)]
 pub fn clips_layouts(app: AppHandle, jobs: State<'_, Jobs>, saved: Vec<SavedLayout>) -> Result<(), String> {
-    let saved = saved.into_iter().take(40).map(|s| Ok(SavedLayout { name: s.name.chars().take(30).collect(), layout: frame::clean(&s.layout)? })).collect::<Result<Vec<_>, String>>()?;
+    let saved = saved.into_iter().take(40).map(|s| Ok(SavedLayout { name: s.name.chars().take(30).collect(), layout: frame::clean(&s.layout, s.wide)?, wide: s.wide })).collect::<Result<Vec<_>, String>>()?;
     let _one = jobs.files.lock().unwrap();
     write_json(&root(&app).join("layouts.json"), &saved).map_err(|e| code("err.diskWrite", &[&e.to_string()]))
 }

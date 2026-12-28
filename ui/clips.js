@@ -6,13 +6,13 @@
   const $ = (id) => document.getElementById(id);
   const make = (tag, props, ...children) => { const node = Object.assign(document.createElement(tag), props); node.append(...children); return node; };
   const TAGS = { pt: "pt-BR", en: "en", es: "es", fr: "fr", ja: "ja", zh: "zh-Hans", zht: "zh-Hant", ru: "ru", ar: "ar" };
-  const OUT_W = 1080, OUT_H = 1920, SRC_W = 1920, SRC_H = 1080, MIN_PANEL = 80, MIN_CROP = 120, MAX_PANELS = 8;
+  const SRC_W = 1920, SRC_H = 1080, MIN_PANEL = 80, MIN_CROP = 120, MAX_PANELS = 8;
   const SCENES = { split: "sceneSplit", follow: "sceneFollow", full: "sceneFull" };
   const ROLES = { game: "roleGame", face: "roleFace", screen: "roleScreen" };
 
   const live = new URLSearchParams(location.search).get("live");
   const video = $("video");
-  let data, lang = "en", at = 0, selected = 0, editing = false, dirty = true, busy = false;
+  let data, lang = "en", at = 0, selected = 0, wide = false, OUT_W = 1080, OUT_H = 1920, dirty = true, busy = false;
 
   // ---- textos
 
@@ -27,10 +27,13 @@
     if (!(key in window.FreyStrings[lang])) return String(message);
     return t(key, ...args.map((a) => /^\d+\.\d+$/.test(a) ? number(a, a.split(".")[1].length) : a));
   }
+  const tip = (node, text) => { node.title = text; node.setAttribute("aria-label", text); };
   function translate() {
     document.documentElement.lang = TAGS[lang];
-    document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
-    for (const [attribute, apply] of [["data-i18n", (n, x) => { n.textContent = x; }], ["data-i18n-aria", (n, x) => n.setAttribute("aria-label", x)], ["data-i18n-placeholder", (n, x) => { n.placeholder = x; }]]) {
+    const dir = document.documentElement.dir = lang === "ar" ? "rtl" : "ltr";
+    // Os paineis ficam sempre no mesmo lugar; so o texto dentro deles vira.
+    document.querySelectorAll("[data-dir]").forEach((n) => { n.dir = dir; });
+    for (const [attribute, apply] of [["data-i18n", (n, x) => { n.textContent = x; }], ["data-i18n-aria", (n, x) => n.setAttribute("aria-label", x)], ["data-i18n-tip", tip], ["data-i18n-placeholder", (n, x) => { n.placeholder = x; }]]) {
       document.querySelectorAll(`[${attribute}]`).forEach((n) => apply(n, t(n.getAttribute(attribute))));
     }
   }
@@ -47,6 +50,8 @@
     return `${s / 3600 | 0}:${String((s / 60 | 0) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   }
 
+  const timecode = (seconds) => { const tenths = Math.max(0, Math.round(seconds * 10)); return `${clock(Math.floor(tenths / 10))}.${tenths % 10}`; };
+
   // ---- escolhas
 
   const clip = () => data.clips[at];
@@ -57,15 +62,25 @@
     saveTimer = setTimeout(() => { saveTimer = 0; invoke("clips_choices", { id: live, choices: data.choices }).catch(fail); }, 150);
   }
 
-  // ---- layout: x, y, w, h em 1080x1920; sx, sy (centro) e sw (largura) do recorte em 1920x1080
+  // ---- layout: x, y, w, h no tamanho do clipe (1080x1920, ou 1920x1080 na versao horizontal); sx, sy (centro) e sw (largura) do recorte em 1920x1080
 
-  const planAt = (c, time) => c.plans.find((p) => time < p.to) || c.plans.at(-1);
+  // Cada formato tem a sua camera e as suas escolhas.
+  const PLANS = () => wide ? "wide_plans" : "plans", STORE = () => wide ? "wide" : "layouts";
+  const planAt = (c, time) => c[PLANS()].find((p) => time < p.to) || c[PLANS()].at(-1);
   const scene = () => planAt(clip(), video.currentTime);
-  const layoutOf = (c, plan) => choice(c).layouts?.[plan.kind] || plan.layout;
+  const layoutOf = (c, plan) => choice(c)[STORE()]?.[plan.kind] || plan.layout;
   const widest = (p) => Math.min(SRC_W, SRC_H * p.w / p.h);
   const narrowest = (p) => Math.min(MIN_CROP, widest(p));
   const cropWidth = (p) => limit(p.sw, narrowest(p), widest(p));
-  const panelName = (p, i) => ROLES[p.role] ? t(ROLES[p.role]) : t("roleExtra", i + 1);
+  // Dois focos do mesmo tipo ganham numero: Rosto, Rosto 2.
+  function panelName(p, i, list = panels()) {
+    if (!ROLES[p.role]) return t("roleExtra", i + 1);
+    const same = list.slice(0, i).filter((q) => q.role === p.role).length;
+    return t(ROLES[p.role]) + (same ? ` ${same + 1}` : "");
+  }
+  const shownAt = (p, time) => time >= (p.from ?? 0) && time < (p.to ?? Infinity);
+  // O horario vale so para este clipe: copias para outros clipes e modelos ficam sem ele.
+  const timeless = (layout) => { const mine = copy(layout); for (const p of mine.panels) { delete p.from; delete p.to; } return mine; };
 
   function along(path, time) {
     let x = path[0];
@@ -92,12 +107,14 @@
     g.imageSmoothingQuality = "high";
     if (layout.background === "blur") {
       tinyContext.imageSmoothingQuality = "high";
-      tinyContext.drawImage(image, 656 * f, 0, 608 * f, SRC_H * f, 0, 0, 27, 48);
+      if (wide) tinyContext.drawImage(image, 0, 0, SRC_W * f, SRC_H * f, 0, 0, tiny.width, tiny.height);
+      else tinyContext.drawImage(image, 656 * f, 0, 608 * f, SRC_H * f, 0, 0, tiny.width, tiny.height);
       g.drawImage(tiny, 0, 0, canvas.width, canvas.height);
       g.fillStyle = "rgba(0, 0, 0, .2)";
     } else g.fillStyle = layout.background;
     g.fillRect(0, 0, canvas.width, canvas.height);
     layout.panels.forEach((p, i) => {
+      if (!shownAt(p, time)) return;
       const r = cropOf(plan, layout, i, time);
       g.drawImage(image, r.x * f, r.y * f, r.sw * f, r.sh * f, p.x * k, p.y * k, p.w * k, p.h * k);
     });
@@ -110,19 +127,19 @@
 
   const history = [];
   function remember() {
-    const now = JSON.stringify(data.clips.map((c) => choice(c).layouts || null));
+    const now = JSON.stringify(data.clips.map((c) => [choice(c).layouts || null, choice(c).wide || null]));
     if (history.at(-1) !== now) history.push(now);
     if (history.length > 80) history.shift();
   }
   function undo() {
     const before = history.pop();
     if (!before) return;
-    JSON.parse(before).forEach((layouts, i) => {
+    JSON.parse(before).forEach((stores, i) => ["layouts", "wide"].forEach((store, w) => {
       const c = data.clips[i], mine = choice(c);
-      if (JSON.stringify(mine.layouts || null) === JSON.stringify(layouts)) return;
-      if (layouts) mine.layouts = layouts; else delete mine.layouts;
-      refreshCamera(c);
-    });
+      if (JSON.stringify(mine[store] || null) === JSON.stringify(stores[w])) return;
+      if (stores[w]) mine[store] = stores[w]; else delete mine[store];
+      refreshCamera(c, Boolean(w));
+    }));
     selected = 0;
     changed();
     say(t("edUndone"));
@@ -130,20 +147,21 @@
   // O layout desta cena pronto para mudar: na primeira vez, uma copia do que esta em uso.
   function editable() {
     const plan = scene(), mine = choice(clip());
-    mine.layouts ??= {};
-    return mine.layouts[plan.kind] ??= copy(plan.layout);
+    mine[STORE()] ??= {};
+    return mine[STORE()][plan.kind] ??= copy(plan.layout);
   }
   const panels = () => layoutOf(clip(), scene()).panels;
 
   const requests = {};
-  async function refreshCamera(c) {
-    const mine = requests[c.id] = (requests[c.id] || 0) + 1;
+  async function refreshCamera(c, horizontal = wide) {
+    const name = `${c.id}${horizontal}`, mine = requests[name] = (requests[name] || 0) + 1;
     await new Promise((done) => setTimeout(done, 60));
-    if (mine !== requests[c.id]) return;
+    if (mine !== requests[name]) return;
     try {
-      const plans = await invoke("clips_camera", { id: live, clip: c.id, layouts: choice(c).layouts || null });
-      if (mine !== requests[c.id]) return;
-      c.plans = plans;
+      const plans = await invoke("clips_camera", { id: live, clip: c.id, layouts: choice(c)[horizontal ? "wide" : "layouts"] || null, wide: horizontal });
+      if (mine !== requests[name]) return;
+      c[horizontal ? "wide_plans" : "plans"] = plans;
+      if (horizontal !== wide) return;
       thumbnail(c);
       render();
     } catch (error) { fail(error); }
@@ -161,6 +179,17 @@
     const game = (x, y, w, h) => ({ role: "game", x, y, w, h, camera: "game", sx: 960, sy: 540, sw: SRC_W });
     const screen = (y) => ({ role: "screen", x: 0, y, w: OUT_W, h: 608, camera: "fixed", sx: 960, sy: 540, sw: SRC_W });
     const layout = (...list) => ({ background: "blur", panels: list });
+    if (wide) {
+      const whole = (x, y, w) => ({ role: "screen", x, y, w, h: w * 9 / 16, camera: "fixed", sx: 960, sy: 540, sw: SRC_W });
+      return [
+        ["modelAuto", null],
+        ["modelFaceCorner", layout(whole(0, 0, 1920), faceIn(1400, 640, 480, 400, 1.9))],
+        ["modelGameLeft", layout(game(0, 0, 1280, 1080), faceIn(1280, 0, 640, 1080, 2.8))],
+        ["modelFaceLeft", layout(faceIn(0, 0, 640, 1080, 2.8), game(640, 0, 1280, 1080))],
+        ["modelFaceOnly", layout(faceIn(0, 0, 1920, 1080, 2.35))],
+        ["modelScreenBack", layout(whole(192, 108, 1536))]
+      ];
+    }
     return [
       ["modelAuto", null],
       ["modelGameTop", layout(game(0, 0, 1080, 1060), faceIn(0, 1060, 1080, 860))],
@@ -175,29 +204,29 @@
   function useModel(layout) {
     remember();
     const mine = choice(clip()), kind = scene().kind;
-    mine.layouts ??= {};
-    if (layout) mine.layouts[kind] = copy(layout); else delete mine.layouts[kind];
+    mine[STORE()] ??= {};
+    if (layout) mine[STORE()][kind] = copy(layout); else delete mine[STORE()][kind];
     selected = 0;
     changed();
   }
   function icon(layout) {
     const node = (tag, attributes) => { const n = document.createElementNS("http://www.w3.org/2000/svg", tag); for (const k in attributes) n.setAttribute(k, attributes[k]); return n; };
     const svg = node("svg", { viewBox: `0 0 ${OUT_W} ${OUT_H}`, "aria-hidden": "true" });
-    if (!layout) { const letter = node("text", { x: 540, y: 1180 }); letter.textContent = "A"; svg.append(letter); }
+    if (!layout) { const letter = node("text", { x: OUT_W / 2, y: OUT_H / 2 + 220 }); letter.textContent = "A"; svg.append(letter); }
     for (const p of layout?.panels || []) svg.append(node("rect", { x: p.x + 20, y: p.y + 20, width: p.w - 40, height: p.h - 40, rx: 50, class: p.role === "face" || p.camera === "person" ? "model__person" : "model__game" }));
     return svg;
   }
   let modelsShown = "";
   function renderModels() {
-    const plan = scene(), key = clip().id + plan.kind + JSON.stringify(data.saved);
+    const plan = scene(), key = clip().id + plan.kind + wide + JSON.stringify(data.saved);
     if (key === modelsShown) return;
     modelsShown = key;
-    const button = (name, layout) => make("div", { className: "model" }, make("button", { className: "btn", type: "button", onclick: () => useModel(layout) }, icon(layout), make("span", { textContent: name })));
-    const saved = data.saved.map((model, i) => {
+    const button = (name, layout) => make("div", { className: "model" }, make("button", { className: "pick", type: "button", onclick: () => useModel(layout) }, icon(layout), make("span", { textContent: name })));
+    const saved = data.saved.filter((model) => Boolean(model.wide) === wide).map((model) => {
       const box = button(model.name, model.layout), label = t("edDeleteModel", model.name);
       const remove = make("button", { className: "model__delete", type: "button", textContent: "×", title: label });
       remove.setAttribute("aria-label", label);
-      remove.onclick = () => saveModels(data.saved.filter((_, j) => j !== i), t("edModelDeleted", model.name));
+      remove.onclick = () => saveModels(data.saved.filter((other) => other !== model), t("edModelDeleted", model.name));
       box.append(remove);
       return box;
     });
@@ -207,7 +236,7 @@
     try { await invoke("clips_layouts", { saved }); data.saved = saved; render(); say(message); return true; } catch (error) { fail(error); return false; }
   }
 
-  // ---- quadros no palco 9:16
+  // ---- quadros no palco
 
   const HANDLES = { nw: [0, 0], n: [.5, 0], ne: [1, 0], e: [1, .5], se: [1, 1], s: [.5, 1], sw: [0, 1], w: [0, .5] };
   const CURSORS = { nw: "nwse", se: "nwse", ne: "nesw", sw: "nesw", n: "ns", s: "ns", e: "ew", w: "ew" };
@@ -228,7 +257,7 @@
     if (on) node.append(...sides.map((s) => handle(s, inset)));
   }
   function renderBoxes() {
-    const holder = $("boxes"), list = editing ? panels() : [];
+    const holder = $("boxes"), list = panels();
     selected = limit(selected, 0, Math.max(0, list.length - 1));
     while (holder.children.length > list.length) holder.lastChild.remove();
     while (holder.children.length < list.length) {
@@ -246,6 +275,7 @@
       place(box, p.x / OUT_W, p.y / OUT_H, p.w / OUT_W, p.h / OUT_H);
       box.firstChild.textContent = panelName(p, i);
       box.setAttribute("aria-label", t("edPanelAria", panelName(p, i)));
+      box.classList.toggle("is-off", !shownAt(p, video.currentTime));
       mark(box, i === selected, Object.keys(HANDLES), false);
     });
   }
@@ -385,6 +415,7 @@
       const box = holder.children[i], r = cropOf(plan, layout, i, video.currentTime), name = panelName(p, i);
       place(box, r.x / SRC_W, r.y / SRC_H, r.sw / SRC_W, r.sh / SRC_H);
       if (box.firstChild.textContent !== name) box.firstChild.textContent = name;
+      box.classList.toggle("is-off", !shownAt(p, video.currentTime));
       mark(box, i === selected, ["nw", "ne", "se", "sw"], true);
     });
   }
@@ -419,43 +450,54 @@
 
   function similar(onlyApproved) {
     const kind = scene().kind;
-    return data.clips.filter((c) => c !== clip() && c.plans.some((p) => p.kind === kind) && (!onlyApproved || choice(c).vote === "yes"));
+    return data.clips.filter((c) => c !== clip() && c[PLANS()].some((p) => p.kind === kind) && (!onlyApproved || choice(c).vote === "yes"));
   }
-  const NUMBERS = [["numX", "x"], ["numY", "y"], ["numW", "w"], ["numH", "h"]];
+  const NUMBERS = [["numX", "x"], ["numY", "y"], ["numW", "w"], ["numH", "h"], ["numZ", "zoom"], ["numFrom", "from"], ["numTo", "to"]];
+  const zoomOf = (p) => widest(p) / cropWidth(p);
+  // Entrada e saida de um quadro, em segundos do trecho, sem passar do corte.
+  const cut = () => { const c = clip(), mine = choice(c); return [mine.start - c.base, mine.end - c.base]; };
+  function span(p) { const [a, b] = cut(); return [limit(p.from ?? a, a, b), limit(p.to ?? b, a, b)]; }
+  const SHORTEST = .2;
+  function setTime(p, key, time) {
+    const [a, b] = cut(), tenth = Math.round(time * 100) / 100;
+    if (key === "from") { const at = Math.min(tenth, (p.to ?? b) - SHORTEST); if (at <= a + .02) delete p.from; else p.from = at; }
+    else { const at = Math.max(tenth, (p.from ?? a) + SHORTEST); if (at >= b - .02) delete p.to; else p.to = at; }
+  }
+  const valueOf = (p, key) => key === "zoom" ? Math.round(zoomOf(p) * 100) : key === "from" || key === "to" ? +(span(p)[key === "to" ? 1 : 0] - cut()[0]).toFixed(1) : p[key];
   function render() {
     dirty = true;
-    $("clipSide").hidden = editing;
-    $("panelSide").hidden = !editing;
-    $("tabClip").setAttribute("aria-selected", String(!editing));
-    $("tabPanels").setAttribute("aria-selected", String(editing));
     renderBoxes();
-    if (!editing) return;
     renderModels();
-    const plan = scene(), layout = layoutOf(clip(), plan), p = layout.panels[selected];
-    const add = make("button", { className: "btn btn--small", type: "button", textContent: t("edAddPanel"), disabled: layout.panels.length >= MAX_PANELS });
-    add.onclick = () => {
-      remember();
-      const list = editable().panels;
-      list.push({ role: "extra", x: 290, y: 760, w: 500, h: 400, camera: "fixed", sx: 960, sy: 540, sw: 960 });
-      selected = list.length - 1;
-      changed();
-    };
-    $("panelList").replaceChildren(...layout.panels.map((q, i) => make("button", { className: `btn btn--small${i === selected ? " is-on" : ""}`, type: "button", textContent: panelName(q, i), onclick: () => { selected = i; render(); } })), add);
-    $("cropTitle").textContent = t("edCrop", panelName(p, selected));
-    for (const button of $("camera").children) {
-      button.classList.toggle("is-on", button.dataset.camera === p.camera);
-      button.disabled = button.dataset.camera === "person" && !plan.face;
-      button.title = button.disabled ? t("camNoFace") : "";
-    }
-    const zoom = widest(p) / cropWidth(p);
+    const plan = scene(), layout = layoutOf(clip(), plan), p = layout.panels[selected], name = panelName(p, selected);
+    // A lista mostra a frente em cima, como as trilhas de video.
+    $("panelList").replaceChildren(...layout.panels.map((q, i) => {
+      const row = make("button", { className: `layer${i === selected ? " is-on" : ""}`, type: "button", onclick: () => { selected = i; render(); } }, make("span", { className: `chip chip--${q.role}` }), make("span", { textContent: panelName(q, i) }));
+      if (q.from != null || q.to != null) row.append(make("small", { textContent: `${number(valueOf(q, "from"), 1)} – ${t("edSeconds", number(valueOf(q, "to"), 1))}` }));
+      row.classList.toggle("is-off", !shownAt(q, video.currentTime));
+      row.setAttribute("aria-pressed", String(i === selected));
+      return row;
+    }).reverse());
+    $("panelName").textContent = name;
+    $("cropTitle").textContent = $("cropTitle").title = t("edCrop", name);
+    $("camera").value = p.camera;
+    const person = $("camera").options[1];
+    person.disabled = !plan.face;
+    person.title = person.disabled ? t("camNoFace") : "";
+    const zoom = zoomOf(p);
     $("zoom").value = Math.log(zoom) / Math.log(widest(p) / narrowest(p) + 1e-6) * 100;
-    $("zoomValue").textContent = `${number(zoom, 1)}x`;
-    for (const [id, key] of NUMBERS) if (document.activeElement !== $(id)) $(id).value = p[key];
+    for (const [id, key] of NUMBERS) if (document.activeElement !== $(id)) $(id).value = valueOf(p, key);
+    $("addPanel").disabled = layout.panels.length >= MAX_PANELS;
     $("removePanel").disabled = layout.panels.length < 2;
     $("toFront").disabled = selected === layout.panels.length - 1;
-    $("blurBack").classList.toggle("is-on", layout.background === "blur");
-    $("colorBack").classList.toggle("is-on", layout.background !== "blur");
-    if (layout.background !== "blur") $("color").value = layout.background;
+    $("toBack").disabled = selected === 0;
+    $("fill").disabled = p.x === 0 && p.y === 0 && p.w === OUT_W && p.h === OUT_H;
+    $("addPanel").options[1].disabled = !plan.face;
+    $("always").disabled = p.from == null && p.to == null;
+    renderFocus(layout);
+    const blur = layout.background === "blur";
+    $("background").value = blur ? "blur" : "color";
+    $("color").hidden = blur;
+    if (!blur) $("color").value = layout.background;
     const approved = similar(true).length, all = similar(false).length;
     $("applyApproved").textContent = t("edApplyApproved", approved);
     $("applyApproved").disabled = !approved;
@@ -467,46 +509,165 @@
   function applyToOthers(onlyApproved) {
     remember();
     const plan = scene(), layout = layoutOf(clip(), plan), others = similar(onlyApproved);
-    for (const c of others) { (choice(c).layouts ??= {})[plan.kind] = copy(layout); refreshCamera(c); }
+    for (const c of others) { (choice(c)[STORE()] ??= {})[plan.kind] = timeless(layout); refreshCamera(c); }
     save();
     render();
     say(t("edApplied", others.length));
   }
 
-  $("tabClip").onclick = () => { editing = false; render(); };
-  $("tabPanels").onclick = () => { editing = true; render(); };
+  // Novo foco: entra na frente, na posicao da agulha, e fica ate o fim do corte.
+  $("addPanel").onchange = () => {
+    const role = $("addPanel").value, face = scene().face, screen = role === "screen";
+    $("addPanel").value = "";
+    remember();
+    const list = editable().panels, w = screen ? 1080 : wide ? 420 : 560, h = screen ? 608 : w, sw = role === "face" ? face.h * 1.9 : screen ? SRC_W : SRC_H;
+    const p = { role, x: (OUT_W - w) / 2, y: (OUT_H - h) / 2, w, h, camera: { face: "person", game: "game" }[role] || "fixed", sx: face && role === "face" ? face.x : 960, sy: face && role === "face" ? face.y : 540, sw };
+    p.sw = cropWidth(p);
+    setTime(p, "from", video.currentTime);
+    list.push(p);
+    selected = list.length - 1;
+    changed();
+    say(t("edFocusAdded", panelName(p, selected)));
+  };
+  function reorder(to) {
+    remember();
+    const list = editable().panels;
+    list.splice(to, 0, list.splice(selected, 1)[0]);
+    selected = to;
+    changed();
+  }
+  $("toFront").onclick = () => reorder(panels().length - 1);
+  $("toBack").onclick = () => reorder(0);
+  $("fill").onclick = () => {
+    remember();
+    const p = editable().panels[selected], high = cropWidth(p) * p.h / p.w;
+    Object.assign(p, { x: 0, y: 0, w: OUT_W, h: OUT_H });
+    p.sw = high * OUT_W / OUT_H;
+    p.sw = cropWidth(p);
+    changed();
+  };
+  const timeHere = (key) => { remember(); setTime(editable().panels[selected], key, video.currentTime); changed(); };
+  $("enterHere").onclick = () => timeHere("from");
+  $("leaveHere").onclick = () => timeHere("to");
+  $("always").onclick = () => { remember(); const p = editable().panels[selected]; delete p.from; delete p.to; changed(); };
+
+  // ---- trilhas dos quadros: a de cima e a da frente
+
+  let dragging = false;
+  function renderFocus(layout) {
+    const c = clip(), count = layout.panels.length;
+    $("trim").style.setProperty("--cut", `${28 + count * 24}px`);
+    const order = layout.panels.map((_, i) => i).reverse();
+    $("focusHeads").replaceChildren(...order.map((i) => make("button", { type: "button", className: "head-button", onclick: () => { selected = i; render(); } }, make("b", { className: i === selected ? "is-on" : "", textContent: panelName(layout.panels[i], i, layout.panels), title: panelName(layout.panels[i], i, layout.panels) }))));
+    if (dragging) { order.forEach((i, row) => placeBar($("focusLanes").children[row].firstChild, layout.panels[i], c)); return; }
+    $("focusLanes").replaceChildren(...order.map((i) => {
+      const p = layout.panels[i], bar = make("div", { className: `bar bar--${p.role}${i === selected ? " is-on" : ""}` }, panelName(p, i, layout.panels), make("i"), make("i"));
+      bar.onpointerdown = (e) => dragBar(e, i, { [0]: "from", [1]: "to" }[[...bar.querySelectorAll("i")].indexOf(e.target)]);
+      placeBar(bar, p, c);
+      return make("div", { className: "focus" }, bar);
+    }));
+  }
+  function placeBar(bar, p, c) {
+    const [a, b] = span(p);
+    bar.hidden = b <= a;
+    bar.style.left = `${a / c.length * 100}%`;
+    bar.style.width = `${(b - a) / c.length * 100}%`;
+  }
+  // Pontas mudam a entrada e a saida; o meio leva as duas. A agulha puxa o que chega perto.
+  function dragBar(e, i, key) {
+    if (e.button) return;
+    e.preventDefault();
+    e.stopPropagation();
+    selected = i;
+    render();
+    const lanes = $("trim"), c = clip(), k = c.length / lanes.clientWidth, first = copy(panels()[i]), [a, b] = span(first), [low, high] = cut();
+    const pull = (time) => Math.abs(time - video.currentTime) < 6 * k ? video.currentTime : time;
+    let moving = false;
+    const move = (m) => {
+      const by = (m.clientX - e.clientX) * k;
+      if (!moving) {
+        if (Math.abs(m.clientX - e.clientX) < 3 || (!key && first.from == null && first.to == null)) return;
+        remember();
+        moving = dragging = true;
+        video.pause();
+      }
+      const p = editable().panels[i];
+      if (key) setTime(p, key, pull((key === "from" ? a : b) + by));
+      else {
+        const start = limit(pull(a + by), low, high - (b - a));
+        delete p.from;
+        delete p.to;
+        setTime(p, "to", start + b - a);
+        setTime(p, "from", start);
+      }
+      changed();
+    };
+    const stop = () => { removeEventListener("pointermove", move); removeEventListener("pointerup", stop); removeEventListener("pointercancel", stop); dragging = false; render(); };
+    addEventListener("pointermove", move);
+    addEventListener("pointerup", stop);
+    addEventListener("pointercancel", stop);
+  }
   $("applyApproved").onclick = () => applyToOthers(true);
   $("applyAll").onclick = () => applyToOthers(false);
   $("undo").onclick = undo;
   $("removePanel").onclick = removePanel;
-  $("toFront").onclick = () => { remember(); const list = editable().panels; list.push(list.splice(selected, 1)[0]); selected = list.length - 1; changed(); };
-  for (const button of $("camera").children) button.onclick = () => {
-    const plan = scene(), r = cropOf(plan, layoutOf(clip(), plan), selected, video.currentTime);
+  $("camera").onchange = () => {
+    const plan = scene(), r = cropOf(plan, layoutOf(clip(), plan), selected, video.currentTime), camera = $("camera").value;
     remember();
     const p = editable().panels[selected];
     p.sw = r.sw;
-    if (button.dataset.camera === "fixed") { p.sx = r.x + r.sw / 2; p.sy = r.y + r.sh / 2; }
-    p.camera = button.dataset.camera;
+    if (camera === "fixed") { p.sx = r.x + r.sw / 2; p.sy = r.y + r.sh / 2; }
+    p.camera = camera;
     changed();
   };
   $("zoom").onpointerdown = remember;
   $("zoom").oninput = () => { const p = panels()[selected], max = widest(p); setZoom(max / Math.pow(max / narrowest(p), $("zoom").value / 100)); };
-  for (const [id, key] of NUMBERS) $(id).onchange = () => {
-    const value = $(id).valueAsNumber, [axis, size] = key === "x" || key === "w" ? ["x", "w"] : ["y", "h"], total = axis === "x" ? OUT_W : OUT_H;
-    if (!isFinite(value)) { render(); return; }
-    remember();
-    const p = editable().panels[selected], before = copy(p);
+  function setNumber(p, key, value) {
+    if (key === "zoom") { setZoom(widest(p) / Math.max(value, 100) * 100); return; }
+    if (key === "from" || key === "to") { setTime(p, key, cut()[0] + value); changed(); return; }
+    const [axis, size] = key === "x" || key === "w" ? ["x", "w"] : ["y", "h"], total = axis === "x" ? OUT_W : OUT_H, before = copy(p);
     if (key === axis) p[axis] = even(limit(value, 0, total - p[size]));
     else {
       const wanted = even(limit(value, MIN_PANEL, total));
       p[axis] = Math.min(before[axis], total - wanted);
       moveEdge(p, { ...before, [axis]: p[axis] }, key === "w" ? "e" : "s", p[axis] + wanted);
     }
-    $(id).value = p[key];
     changed();
-  };
-  $("blurBack").onclick = () => { remember(); editable().background = "blur"; changed(); };
-  $("colorBack").onclick = () => { remember(); editable().background = $("color").value; changed(); };
+  }
+  for (const [id, key] of NUMBERS) {
+    const input = $(id);
+    input.onchange = () => {
+      const value = input.valueAsNumber;
+      if (isFinite(value)) { remember(); setNumber(editable().panels[selected], key, value); }
+      input.blur();
+      render();
+    };
+    input.onkeydown = (e) => { if (e.key === "Enter") input.blur(); };
+    // Numero azul: arrastar muda o valor, clicar deixa digitar. Shift anda 10x mais rapido.
+    input.onpointerdown = (e) => {
+      if (e.button || document.activeElement === input) return;
+      e.preventDefault();
+      document.activeElement?.blur();
+      input.setPointerCapture(e.pointerId);
+      const first = copy(panels()[selected]);
+      let value = input.valueAsNumber, last = e.clientX, moving = false;
+      input.onpointermove = (m) => {
+        if (!moving) {
+          if (Math.abs(m.clientX - last) < 3) return;
+          remember();
+          moving = true;
+        }
+        value += (m.clientX - last) * (m.shiftKey ? 10 : 1) * (key === "zoom" ? 1 : key === "from" || key === "to" ? .05 : 2);
+        last = m.clientX;
+        setNumber(Object.assign(editable().panels[selected], copy(first)), key, value);
+      };
+      input.onpointerup = input.onpointercancel = (u) => {
+        input.onpointermove = input.onpointerup = input.onpointercancel = null;
+        if (!moving && u.type === "pointerup") { input.focus(); input.select(); }
+      };
+    };
+  }
+  $("background").onchange = () => { remember(); editable().background = $("background").value === "blur" ? "blur" : $("color").value; changed(); };
   $("color").onclick = remember;
   $("color").oninput = () => { editable().background = $("color").value; changed(); };
   function toggleSaveForm(open) { $("saveForm").hidden = !open; $("saveModel").setAttribute("aria-expanded", String(open)); if (open) $("modelName").focus(); }
@@ -515,8 +676,8 @@
     e.preventDefault();
     const name = $("modelName").value.trim();
     if (!name) return;
-    const layout = copy(layoutOf(clip(), scene()));
-    if (await saveModels(data.saved.filter((m) => m.name !== name).concat({ name, layout }), t("edModelSaved", name))) { $("modelName").value = ""; toggleSaveForm(false); }
+    const layout = timeless(layoutOf(clip(), scene()));
+    if (await saveModels(data.saved.filter((m) => m.name !== name || Boolean(m.wide) !== wide).concat({ name, layout, wide }), t("edModelSaved", name))) { $("modelName").value = ""; toggleSaveForm(false); }
   };
 
   // ---- lista, corte e votos
@@ -525,23 +686,28 @@
     data.clips.forEach((c, i) => {
       const mine = choice(c), state = mine.vote ? ` is-${mine.vote}` : "", on = i === at ? " is-on" : "";
       c.button.className = `clip${state}${on}`;
-      c.button.querySelector("small").textContent = `${clock(mine.start)} · ${t("edSeconds", Math.round(mine.end - mine.start))}`;
-      c.button.querySelector(".clip__state").textContent = mine.vote === "yes" ? t("edApproved") : mine.vote === "no" ? t("edRejected") : c.score;
-      c.marker.className = on.trim() || (mine.vote === "no" ? "is-no" : "");
+      c.button.querySelector(".clip__start").textContent = clock(mine.start);
+      c.button.querySelector(".clip__length").textContent = t("edSeconds", Math.round(mine.end - mine.start));
+      c.button.querySelector("small").textContent = mine.vote === "yes" ? t("edApproved") : mine.vote === "no" ? t("edRejected") : "";
+      c.marker.className = `${state}${on}`.trim();
     });
+    $("approve").classList.toggle("is-on", choice(clip()).vote === "yes");
+    $("reject").classList.toggle("is-on", choice(clip()).vote === "no");
     const approved = data.clips.filter((c) => choice(c).vote === "yes").length;
-    $("generate").textContent = t("edGenerate", approved);
+    $("generate").textContent = t("edGenerate", approved * shapes().length);
     $("generate").disabled = !approved || busy;
     $("stop").hidden = !busy;
     $("dest").disabled = busy;
   }
   function renderTrim() {
     const c = clip(), mine = choice(c), percent = (time) => (time - c.base) / c.length * 100;
-    $("gripStart").style.left = $("range").style.left = `${percent(mine.start)}%`;
-    $("gripEnd").style.left = `${percent(mine.end)}%`;
-    $("range").style.width = `${percent(mine.end) - percent(mine.start)}%`;
-    $("timeStart").textContent = clock(mine.start);
-    $("timeEnd").textContent = clock(mine.end);
+    const from = percent(mine.start), to = percent(mine.end);
+    $("gripStart").style.left = $("range").style.left = $("shadeBefore").style.width = `${from}%`;
+    $("gripEnd").style.left = $("shadeAfter").style.left = `${to}%`;
+    $("shadeAfter").style.right = 0;
+    $("range").style.width = `${to - from}%`;
+    // O nome da cena comeca dentro do corte, nao na parte apagada.
+    for (const node of $("scenes").children) node.style.textIndent = `${Math.max(0, from / 100 * $("scenes").clientWidth - node.offsetLeft)}px`;
     $("timeLength").textContent = t("edSeconds", number(mine.end - mine.start, 1));
   }
   function open(i, play = true) {
@@ -549,13 +715,14 @@
     selected = 0;
     const c = clip();
     video.src = convertFileSrc(c.video);
-    video.currentTime = choice(c).start - c.base;
+    // Em 0 exato nao ha busca, e o video escondido nunca entrega o primeiro quadro.
+    video.currentTime = Math.max(.01, choice(c).start - c.base);
     if (play) video.play().catch(() => {});
     $("clipName").textContent = t("edClipScore", c.id, c.score);
     $("why").replaceChildren(...c.why.map((reason) => make("li", { textContent: tr(reason) })));
     $("speech").textContent = c.speech || t("edNoSpeech");
     renderList();
-    renderTrim();
+    renderTracks();
     render();
     c.button.scrollIntoView({ block: "nearest" });
   }
@@ -570,6 +737,7 @@
     mine[key] = key === "start" ? limit(time, c.base, mine.end - 2) : limit(time, mine.start + 2, c.base + c.length);
     renderTrim();
     renderList();
+    render();
     save();
     video.currentTime = mine[key] - c.base;
   }
@@ -587,11 +755,79 @@
       if (step) { e.preventDefault(); e.stopPropagation(); trimTo(key, choice(clip())[key] + step); }
     };
   }
+  const seek = (time) => { video.currentTime = limit(time, 0, clip().length - .05); };
   $("trim").onpointerdown = (e) => {
-    if (e.target.classList.contains("trim__grip")) return;
-    const r = $("trim").getBoundingClientRect();
-    video.currentTime = (e.clientX - r.left) / r.width * clip().length;
+    if (e.button || e.target.classList.contains("grip")) return;
+    const lanes = $("trim"), r = lanes.getBoundingClientRect(), go = (m) => seek((m.clientX - r.left) / r.width * clip().length);
+    lanes.setPointerCapture(e.pointerId);
+    go(e);
+    lanes.onpointermove = (m) => { video.pause(); go(m); };
+    lanes.onpointerup = lanes.onpointercancel = () => { lanes.onpointermove = null; };
   };
+  const markAt = (key) => trimTo(key, clip().base + video.currentTime);
+  const step = (by) => { video.pause(); seek(video.currentTime + by / 30); };
+  const goTo = (key) => { video.pause(); seek(choice(clip())[key] - clip().base); };
+  $("markIn").onclick = () => markAt("start");
+  $("markOut").onclick = () => markAt("end");
+  $("goIn").onclick = () => goTo("start");
+  $("goOut").onclick = () => goTo("end");
+  $("stepBack").onclick = () => step(-1);
+  $("stepNext").onclick = () => step(1);
+
+  // ---- trilhas: regua, cenas e som do trecho baixado
+
+  function sized(canvas) {
+    const k = devicePixelRatio || 1, w = canvas.clientWidth, h = canvas.clientHeight, g = canvas.getContext("2d");
+    canvas.width = Math.round(w * k);
+    canvas.height = Math.round(h * k);
+    g.scale(k, k);
+    return [g, w, h];
+  }
+  function renderTracks() {
+    const c = clip(), groups = [];
+    // Cenas seguidas do mesmo tipo usam o mesmo layout: viram um bloco so.
+    for (const p of c[PLANS()]) if (groups.at(-1)?.kind === p.kind) groups.at(-1).to = p.to; else groups.push({ kind: p.kind, from: p.from, to: p.to });
+    $("scenes").replaceChildren(...groups.map((s) => {
+      const name = t(SCENES[s.kind]), node = make("div", { className: `scene`, textContent: name, title: name });
+      node.style.left = `${s.from / c.length * 100}%`;
+      node.style.width = `${(Math.min(s.to, c.length) - s.from) / c.length * 100}%`;
+      return node;
+    }));
+    renderTrim();
+    const [g, w] = sized($("ruler")), every = [1, 2, 5, 10, 15, 30, 60, 120].find((n) => n / c.length * w >= 76) || 300;
+    g.font = "11px 'Segoe UI', sans-serif";
+    for (let second = Math.ceil(c.base); second <= c.base + c.length; second++) {
+      const x = Math.round((second - c.base) / c.length * w) + .5, big = second % every === 0;
+      g.fillStyle = big ? "#8d8d8d" : "#4b4b4b";
+      if (big || w / c.length > 4) g.fillRect(x, big ? 17 : 21, 1, 9);
+      if (big && x < w - 50) g.fillText(clock(second), x + 4, 11);
+    }
+    drawWave(c);
+  }
+  function drawWave(c) {
+    const [g, w, h] = sized($("wave"));
+    if (!c.wave) { loadWave(c); return; }
+    g.fillStyle = "#6fbf9a";
+    for (let x = 0; x < w; x++) {
+      const from = Math.floor(x / w * c.wave.length), to = Math.max(from + 1, Math.floor((x + 1) / w * c.wave.length));
+      let top = 0;
+      for (let i = from; i < to; i++) top = Math.max(top, c.wave[i]);
+      const height = Math.max(1, top * (h - 6));
+      g.fillRect(x, (h - height) / 2, 1, height);
+    }
+  }
+  // So os picos ficam na memoria: 100 por segundo. Sem som, a trilha fica vazia.
+  async function loadWave(c) {
+    if (c.waveAsked) return;
+    c.waveAsked = true;
+    try {
+      const file = await (await fetch(convertFileSrc(c.video))).arrayBuffer();
+      const sound = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(file), samples = sound.getChannelData(0), size = 160;
+      c.wave = new Float32Array(Math.ceil(samples.length / size));
+      for (let i = 0; i < samples.length; i++) { const v = Math.abs(samples[i]); if (v > c.wave[i / size | 0]) c.wave[i / size | 0] = v; }
+      if (c === clip()) drawWave(c);
+    } catch { /* trecho sem som */ }
+  }
 
   // ---- video
 
@@ -601,34 +837,37 @@
   };
   video.onseeked = video.onloadeddata = () => { dirty = true; };
   video.onerror = () => { if (video.getAttribute("src")) fail("err.clipsGone"); };
-  video.onplay = video.onpause = () => { $("play").textContent = t(video.paused ? "edPlay" : "edPause"); };
+  video.onplay = video.onpause = () => { tip($("play"), t(video.paused ? "edPlay" : "edPause")); $("playIcon").setAttribute("href", video.paused ? "#i-play" : "#i-pause"); document.body.classList.toggle("is-playing", !video.paused); };
   const toggle = () => { if (video.paused) video.play().catch(() => {}); else video.pause(); };
-  $("play").onclick = (e) => { toggle(); e.currentTarget.blur(); };
-  $("picture").onclick = () => { if (!editing) toggle(); };
+  $("play").onclick = toggle;
   let sceneShown = "";
   function frame() {
     if (!data || video.readyState < 2) return;
     $("needle").style.left = `${video.currentTime / clip().length * 100}%`;
+    $("timeNow").textContent = $("timeHead").textContent = timecode(clip().base + video.currentTime);
     if (!dirty && video.paused) return;
     dirty = false;
     draw($("picture"), video, video.videoWidth, clip(), video.currentTime);
-    if (!editing) return;
-    const now = clip().id + scene().kind;
+    const now = clip().id + scene().kind + panels().map((p) => +shownAt(p, video.currentTime));
     if (now !== sceneShown) { sceneShown = now; render(); }
-    $("sourcePicture").getContext("2d").drawImage(video, 0, 0, 736, 414);
+    $("sourcePicture").getContext("2d").drawImage(video, 0, 0, 1280, 720);
     renderCrops();
   }
   (function loop() { requestAnimationFrame(loop); frame(); }());
 
   document.addEventListener("keydown", (e) => {
     const key = e.key.toLowerCase();
-    if (!data || e.target.matches?.("input:not([type=range])")) return;
+    if (!data || e.target.matches?.("input:not([type=range]), select")) return;
     if ((e.ctrlKey || e.metaKey) && key === "z") { e.preventDefault(); undo(); return; }
     if (e.ctrlKey || e.altKey || e.metaKey) return;
     if (key === " ") { e.preventDefault(); toggle(); return; }
     if (e.target.type === "range") return;
-    if (key === "a" && !editing) vote("yes");
-    else if (key === "r" && !editing) vote("no");
+    if (key === "a") vote("yes");
+    else if (key === "r") vote("no");
+    else if (key === "i") markAt("start");
+    else if (key === "o") markAt("end");
+    else if (key === "arrowleft") { e.preventDefault(); step(e.shiftKey ? -5 : -1); }
+    else if (key === "arrowright") { e.preventDefault(); step(e.shiftKey ? 5 : 1); }
     else if (key === "arrowdown") { e.preventDefault(); open(Math.min(at + 1, data.clips.length - 1)); }
     else if (key === "arrowup") { e.preventDefault(); open(Math.max(at - 1, 0)); }
   });
@@ -648,7 +887,7 @@
     else fail(p.message);
   }
   $("generate").onclick = async () => {
-    const clips = data.clips.filter((c) => choice(c).vote === "yes").map((c) => ({ id: c.id, start: choice(c).start, end: choice(c).end, layouts: choice(c).layouts || null }));
+    const clips = data.clips.filter((c) => choice(c).vote === "yes").flatMap((c) => shapes().map((w) => ({ id: c.id, start: choice(c).start, end: choice(c).end, layouts: choice(c)[w ? "wide" : "layouts"] || null, wide: w })));
     try { await invoke("clips_render", { id: live, clips }); } catch (error) { fail(error); }
   };
   $("stop").onclick = () => invoke("clips_cancel", { job: "render" });
@@ -659,19 +898,76 @@
   // ---- inicio
 
   function drawTimeline() {
-    const canvas = $("timeline").querySelector("canvas"), g = canvas.getContext("2d"), top = Math.max(...data.curve, 1e-6), step = canvas.width / data.curve.length;
-    g.fillStyle = "#59606b";
-    data.curve.forEach((v, i) => { const height = v / top * 104; g.fillRect(i * step, canvas.height - height, step * .7, height); });
+    const [g, w, h] = sized($("timeline").querySelector("canvas")), top = Math.max(...data.curve, 1e-6), step = w / data.curve.length;
+    g.fillStyle = "#4b4b4b";
+    data.curve.forEach((v, i) => { const height = v / top * (h - 4); g.fillRect(i * step, h - height, Math.max(1, step), height); });
   }
+
+  // ---- paineis e formato
+
+  const dock = window.FreyDock($("workspace"), {
+    panels: { node: $("panelSide"), label: $("labelPanels") },
+    models: { node: $("modelSide"), label: $("labelModels") },
+    clip: { node: $("clipSide"), label: $("labelClip") },
+    origin: { node: $("originPane"), label: $("cropTitle") },
+    program: { node: $("programPane"), label: $("clipName") },
+    bin: { node: $("binPane"), label: $("labelBin") },
+    timeline: { node: $("timelinePane"), label: $("labelTimeline") }
+  });
+  const group = (w, ...tabs) => ({ w, tabs, on: tabs[0] }), split = (w, dir, ...kids) => ({ w, dir, kids });
+  // Vertical: o programa ocupa a altura toda. Horizontal: os dois monitores lado a lado.
+  // A soma das larguras e 1320; em janela pequena, a coluna da esquerda guarda 285 px para os textos.
+  function workspace() {
+    const left = Math.max(330, 285 * 1320 / innerWidth), rest = 1320 - left;
+    return wide
+      ? split(1, "col", split(490, "row", group(left, "panels", "models", "clip"), group(rest * 4 / 9, "origin"), group(rest * 5 / 9, "program")), split(310, "row", group(left, "bin"), group(rest, "timeline")))
+      : split(1, "row", split(920, "col", split(500, "row", group(left, "panels", "models", "clip"), group(920 - left, "origin")), split(300, "row", group(left, "bin"), group(920 - left, "timeline"))), group(400, "program"));
+  }
+  const shapes = () => ({ tall: [false], wide: [true], both: [false, true] })[$("format").value];
+  function useShape(horizontal) {
+    wide = horizontal;
+    [OUT_W, OUT_H] = wide ? [1920, 1080] : [1080, 1920];
+    document.body.classList.toggle("is-wide", wide);
+    [$("picture").width, $("picture").height] = wide ? [1280, 720] : [720, 1280];
+    [tiny.width, tiny.height] = wide ? [48, 27] : [27, 48];
+    [...$("shape").children].forEach((button, i) => button.setAttribute("aria-pressed", String(Boolean(i) === wide)));
+    localStorage.setItem("clips-shape", wide ? "wide" : "tall");
+    dock.use(wide ? "wide" : "tall", workspace);
+    selected = 0;
+    for (const c of data.clips) {
+      const canvas = c.button.querySelector("canvas");
+      [canvas.width, canvas.height] = wide ? [152, 86] : [84, 152];
+      thumbnail(c);
+    }
+  }
+  ["9:16", "16:9"].forEach((name, i) => {
+    $("shape").children[i].textContent = $("format").options[i].textContent = name;
+    $("shape").children[i].onclick = () => { if (data && wide !== Boolean(i)) { useShape(Boolean(i)); renderTracks(); render(); } };
+  });
+  $("format").value = localStorage.getItem("clips-format") || "tall";
+  if (!$("format").value) $("format").value = "tall";
+  $("format").onchange = () => {
+    localStorage.setItem("clips-format", $("format").value);
+    if (!data) return;
+    const only = shapes();
+    if (only.length === 1 && only[0] !== wide) { useShape(only[0]); renderTracks(); render(); }
+    renderList();
+    $("format").blur();
+  };
+  $("resetPanels").onclick = () => dock.reset();
+
   function start(loaded) {
     data = loaded;
     lang = window.FreyStrings[loaded.language] ? loaded.language : "en";
     translate();
     $("title").textContent = $("title").title = data.title;
-    $("subtitle").textContent = [t("edSummary", clock(data.duration), data.clips.length), t(data.has_chat ? "edKeys" : "edNoChat")].join(" · ");
+    say([t("edSummary", clock(data.duration), data.clips.length), t(data.has_chat ? "edKeys" : "edNoChat")].join(" · "));
+    video.onpause();
+    $("numX").setAttribute("aria-label", `${t("edPosition")} X`);
+    $("numY").setAttribute("aria-label", `${t("edPosition")} Y`);
     showDest(data.dest);
     data.clips.forEach((c, i) => {
-      c.button = make("button", { type: "button", onclick: () => { open(i); c.button.blur(); } }, make("canvas", { width: 88, height: 156 }), make("span", {}, make("b", { textContent: t("edClip", c.id) }), make("small")), make("span", { className: "clip__state" }));
+      c.button = make("button", { type: "button", onclick: () => { open(i); c.button.blur(); } }, make("span", { className: "clip__thumb" }, make("span", { className: "chip" }), make("canvas", { width: 84, height: 152 })), make("span", { className: "clip__name" }, make("b", { textContent: t("edClip", c.id) }), make("small")), make("span", { className: "clip__start" }), make("span", { className: "clip__length" }), make("span", { textContent: c.score }));
       c.marker = make("button", { type: "button", title: t("edClip", c.id), onclick: () => { open(i); c.marker.blur(); } });
       c.marker.setAttribute("aria-label", c.marker.title);
       Object.assign(c.marker.style, { left: `${c.start / data.duration * 100}%`, width: `${(c.end - c.start) / data.duration * 100}%` });
@@ -681,8 +977,9 @@
       c.image.onload = () => thumbnail(c);
       c.image.src = convertFileSrc(c.photo);
     });
-    drawTimeline();
+    useShape(localStorage.getItem("clips-shape") === "wide");
     open(0, false);
+    new ResizeObserver(() => { drawTimeline(); renderTracks(); }).observe($("trim"));
     if (data.render) onRender(data.render);
   }
 

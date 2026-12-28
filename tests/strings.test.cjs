@@ -40,7 +40,7 @@ test("marcadores {0} e tokens {nome} iguais em todo idioma", () => {
 });
 
 test("nenhuma traducao ficou como copia do portugues ou do ingles", () => {
-  const universal = new Set(["q2160", "q1440", "kindYoutube", "kindX", "kindInstagram", "kindTiktok", "q1080", "q720", "qNormal", "err.ffmpegFailed", "err.ytFailed", "language", "modeLabel", "modelLabel", "cancel", "cancelling", "tabConvert", "convertBtn", "convertTo", "preparing", "conv.copy", "qAudioFmt", "connecting", "tabClips", "edTabClip", "edPause", "edSeconds", "edZoom"]);
+  const universal = new Set(["q2160", "q1440", "kindYoutube", "kindX", "kindInstagram", "kindTiktok", "q1080", "q720", "qNormal", "err.ffmpegFailed", "err.ytFailed", "language", "modeLabel", "modelLabel", "cancel", "cancelling", "tabConvert", "convertBtn", "convertTo", "preparing", "conv.copy", "qAudioFmt", "connecting", "tabClips", "edTabClip", "edPause", "edSeconds", "edZoom", "edPosition", "edType"]);
   for (const lang of ["es", "fr", "ja", "zh", "zht", "ru", "ar"]) {
     const same = keys.filter((k) => !universal.has(k) && strings[lang][k] === strings.en[k]);
     assert.deepStrictEqual(same, [], `${lang} igual ao ingles`);
@@ -49,7 +49,7 @@ test("nenhuma traducao ficou como copia do portugues ou do ingles", () => {
 
 test("toda chave usada no HTML existe", () => {
   const html = pages();
-  for (const m of html.matchAll(/data-i18n(?:-placeholder|-title|-aria)?="([^"]+)"/g)) assert.ok(keys.includes(m[1]), m[1]);
+  for (const m of html.matchAll(/data-i18n(?:-placeholder|-title|-tip|-aria)?="([^"]+)"/g)) assert.ok(keys.includes(m[1]), m[1]);
 });
 
 test("toda chave usada no panel.js existe, e toda chave existente e usada", () => {

@@ -11,7 +11,7 @@ fn scene(from: f64, to: f64, kind: Kind, person: Option<Person>) -> Scene {
 }
 
 fn panel(x: f64, y: f64, w: f64, h: f64, camera: Camera) -> Panel {
-    Panel { role: Role::Extra, x, y, w, h, camera, sx: 960.0, sy: 540.0, sw: 900.0 }
+    Panel { role: Role::Extra, x, y, w, h, camera, sx: 960.0, sy: 540.0, sw: 900.0, from: None, to: None }
 }
 
 #[test]
@@ -28,17 +28,17 @@ fn so_aceita_links_de_video_do_youtube() {
 #[test]
 fn layout_estranho_e_corrigido_sem_esticar() {
     let mut odd = Layout { background: "#12345".into(), panels: vec![panel(5000.0, -30.0, 3000.0, 10.0, Camera::Fixed)] };
-    let clean_one = clean(&odd).unwrap();
+    let clean_one = clean(&odd, false).unwrap();
     assert_eq!(clean_one.background, "blur");
     let p = &clean_one.panels[0];
     assert_eq!((p.x, p.y, p.w, p.h), (0.0, 0.0, 1080.0, 80.0));
     assert!(p.sw * p.h / p.w <= 1080.0);
     odd.panels[0].sx = f64::NAN;
-    assert!(clean(&odd).is_err());
-    assert!(clean(&Layout { background: "blur".into(), panels: vec![] }).is_err());
+    assert!(clean(&odd, false).is_err());
+    assert!(clean(&Layout { background: "blur".into(), panels: vec![] }, false).is_err());
     // Quadro em pe do tamanho da tela inteira: a altura do recorte arredonda um fio acima de 1080.
     for h in (80..=1920).step_by(2) {
-        clean(&Layout { background: "blur".into(), panels: vec![Panel { sw: 1920.0, ..panel(0.0, 0.0, 1080.0, h as f64, Camera::Game) }] }).unwrap();
+        clean(&Layout { background: "blur".into(), panels: vec![Panel { sw: 1920.0, ..panel(0.0, 0.0, 1080.0, h as f64, Camera::Game) }] }, false).unwrap();
     }
 }
 
@@ -46,7 +46,7 @@ fn layout_estranho_e_corrigido_sem_esticar() {
 fn camera_segue_a_pessoa_e_para_quando_ela_para() {
     let mut p = person(100, 500.0, 400.0);
     p.x[50..].fill(1400.0);
-    let plans = resolve(&[scene(0.0, 20.0, Kind::Follow, Some(p))], &HashMap::new()).unwrap();
+    let plans = resolve(&[scene(0.0, 20.0, Kind::Follow, Some(p))], &HashMap::new(), false).unwrap();
     let path = &plans[0].panels[0].cx;
     assert_eq!(path.1.len(), 1);
     assert!((9.0..11.0).contains(&path.1[0].0));
@@ -55,10 +55,44 @@ fn camera_segue_a_pessoa_e_para_quando_ela_para() {
 
 #[test]
 fn automatico_divide_a_tela_e_empilha_sem_fundo() {
-    let plans = resolve(&[scene(0.0, 10.0, Kind::Split, Some(person(50, 1600.0, 150.0)))], &HashMap::new()).unwrap();
+    let plans = resolve(&[scene(0.0, 10.0, Kind::Split, Some(person(50, 1600.0, 150.0)))], &HashMap::new(), false).unwrap();
     assert_eq!(plans[0].panels.len(), 2);
-    let graph = filter(&plans, 1.0, 9.0, 1.0, None);
+    let graph = filter(&plans, 1.0, 9.0, 1.0, None, false);
     assert!(graph.contains("vstack=inputs=2") && !graph.contains("gblur"), "{graph}");
+}
+
+#[test]
+fn quadro_com_hora_entra_e_sai_no_tempo_da_cena() {
+    let layout = |from, to| HashMap::from([(Kind::Split, Layout { background: "blur".into(), panels: vec![panel(0.0, 0.0, 1080.0, 1920.0, Camera::Fixed), Panel { from, to, ..panel(0.0, 0.0, 1080.0, 1920.0, Camera::Fixed) }] })]);
+    let scenes = [scene(0.0, 10.0, Kind::Split, None), scene(10.0, 30.0, Kind::Split, None)];
+    let graph = |from, to| filter(&resolve(&scenes, &layout(from, to), false).unwrap(), 4.0, 25.0, 1.0, None, false);
+    // De 8 a 12, com o clipe comecando em 4 e um corte em 10.
+    let timed = graph(Some(8.0), Some(12.0));
+    assert!(timed.contains("enable='gte(t,4.0000)*lt(t,8.0000)'[t0_2]") && timed.contains("enable='gte(t,-2.0000)*lt(t,2.0000)'[t1_2]"), "{timed}");
+    // Fora do corte ele nem e processado; cobrindo o corte todo, e o de baixo que some.
+    for (from, to) in [(Some(26.0), None), (None, Some(3.0)), (None, None), (Some(2.0), Some(28.0))] {
+        let graph = graph(from, to);
+        assert!(!graph.contains("enable") && graph.contains("split=1[e0_0]"), "{graph}");
+    }
+    assert!(resolve(&scenes, &layout(Some(5.0), Some(5.0)), false).is_err());
+    assert!(resolve(&scenes, &layout(Some(f64::NAN), None), false).is_err());
+}
+
+#[test]
+fn versao_horizontal_usa_a_imagem_toda_e_guarda_o_proprio_layout() {
+    let scenes = [scene(0.0, 10.0, Kind::Split, Some(person(50, 1600.0, 150.0)))];
+    let plans = resolve(&scenes, &HashMap::new(), true).unwrap();
+    let p = &plans[0].panels[0];
+    assert_eq!((plans[0].panels.len(), p.x, p.y, p.w, p.h, p.sw, p.sh), (1, 0.0, 0.0, 1920.0, 1080.0, 1920.0, 1080.0));
+    assert!(!filter(&plans, 0.0, 10.0, 1.0, None, true).contains("gblur"));
+    let corner = HashMap::from([(Kind::Split, Layout { background: "blur".into(), panels: vec![panel(1500.0, 700.0, 400.0, 300.0, Camera::Fixed)] })]);
+    let p = &resolve(&scenes, &corner, true).unwrap()[0].panels[0];
+    assert_eq!((p.x, p.y), (1500.0, 700.0));
+    let graph = filter(&resolve(&scenes, &corner, true).unwrap(), 0.0, 10.0, 1.0, None, true);
+    assert!(graph.contains("scale=480:270,gblur") && graph.contains("scale=1920:1080,format=yuv444p[t0_0]") && graph.contains("overlay=1500:700"), "{graph}");
+    // Escolhas antigas, sem 16:9, continuam valendo.
+    let old: Choice = serde_json::from_str(r#"{"start":1.0,"end":9.0,"vote":"yes"}"#).unwrap();
+    assert!(old.wide.is_none());
 }
 
 #[test]
@@ -141,8 +175,8 @@ fn golden_enquadramento_igual() {
         let json: Value = read_json(&file).unwrap();
         let (scenes, seconds) = (golden_scenes(&json), number(&json["dur"]));
         for case in json["casos"].as_array().unwrap() {
-            let plans = resolve(&scenes, &golden_layouts(&case["layouts"])).unwrap();
-            for (key, ours) in [("filtro", filter(&plans, 12.05, seconds - 12.3, 1.0, None)), ("filtro_r", filter(&plans, 3.0, 20.5, 0.5, Some(30)))] {
+            let plans = resolve(&scenes, &golden_layouts(&case["layouts"]), false).unwrap();
+            for (key, ours) in [("filtro", filter(&plans, 12.05, seconds - 12.3, 1.0, None, false)), ("filtro_r", filter(&plans, 3.0, 20.5, 0.5, Some(30), false))] {
                 all += 1;
                 if case[key].as_str().unwrap() == ours {
                     same += 1;
@@ -176,7 +210,7 @@ fn golden_analise_igual() {
                 line += &format!(" {:?} pessoa ate {far:.1}px altura {:.1}/{:.1}", a.kind, p.h, q.h);
             }
         }
-        let cameras = |scenes: &[Scene]| resolve(scenes, &HashMap::new()).unwrap().into_iter().flat_map(|p| p.panels.into_iter().flat_map(|q| [q.cx, q.cy])).collect::<Vec<_>>();
+        let cameras = |scenes: &[Scene]| resolve(scenes, &HashMap::new(), false).unwrap().into_iter().flat_map(|p| p.panels.into_iter().flat_map(|q| [q.cx, q.cy])).collect::<Vec<_>>();
         for (a, b) in cameras(&ours).iter().zip(&cameras(&theirs)) {
             line += &format!(" | {} x {} movimentos, partida {:.0} x {:.0}", a.1.len(), b.1.len(), a.0, b.0);
         }
